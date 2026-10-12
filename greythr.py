@@ -1,13 +1,30 @@
 import json
+import platform
 import re
+import subprocess
 import time
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Optional, Tuple
 from playwright.sync_api import sync_playwright, BrowserContext, Page, TimeoutError as PlaywrightTimeoutError
 
 import config
-from calendar_check import is_weekend, get_custom_holidays, is_today_in_range
-from notifier import logger, notify_success, notify_failure, notify_info, notify_skipped
+from calendar_check import (
+    is_weekend,
+    get_custom_holidays,
+    is_today_in_range,
+    calculate_worked_seconds,
+    format_hours_minutes,
+)
+from notifier import (
+    logger,
+    notify_success,
+    notify_failure,
+    notify_info,
+    notify_skipped,
+    notify_office_skipped,
+    notify_session_extended,
+    notify_session_compensated,
+)
 
 
 class GreyTHRAutomation:
@@ -379,6 +396,174 @@ class GreyTHRAutomation:
 
         return False, None
 
+    def get_today_swipe_info(self, page: Page) -> dict:
+        """
+        Analyze today's attendance swipes to detect:
+        1. Whether any swipes have already occurred today (First In / Last Out).
+        2. Whether any swipe originated from an office biometric machine (access reader, turnstile, etc.).
+        """
+        info = {
+            "has_swipes": False,
+            "first_in": None,
+            "last_out": None,
+            "has_biometric": False,
+            "biometric_details": None,
+            "swipes": [],
+        }
+
+        # 1. Inspect Home Dashboard Attendance widget text
+        try:
+            swipe_card_selectors = [
+                "gt-swipe",
+                ".attendance-swipe",
+                "gt-attendance",
+                ".swipe-details",
+                ".gt-swipe-container",
+            ]
+            for sel in swipe_card_selectors:
+                loc = page.locator(sel).first
+                if loc.is_visible(timeout=1000):
+                    card_text = loc.inner_text()
+
+                    # Extract First In time (e.g. "First In: 09:12 AM" or "In Time: 09:12")
+                    m_in = re.search(
+                        r"(?:first\s*in|in\s*time|swipe\s*in)[\s:]+([0-9]{1,2}:[0-9]{2}(?:\s*[AaPp][Mm])?)",
+                        card_text,
+                        re.IGNORECASE,
+                    )
+                    if m_in:
+                        val = m_in.group(1).strip()
+                        if val != "--:--":
+                            info["first_in"] = val
+                            info["has_swipes"] = True
+
+                    # Extract Last Out time (e.g. "Last Out: 06:15 PM" or "Out Time: 18:15")
+                    m_out = re.search(
+                        r"(?:last\s*out|out\s*time|swipe\s*out)[\s:]+([0-9]{1,2}:[0-9]{2}(?:\s*[AaPp][Mm])?)",
+                        card_text,
+                        re.IGNORECASE,
+                    )
+                    if m_out:
+                        val = m_out.group(1).strip()
+                        if val != "--:--":
+                            info["last_out"] = val
+                            info["has_swipes"] = True
+
+                    # Check for explicit biometric keywords on the card
+                    bio_keywords = [
+                        "biometric",
+                        "turnstile",
+                        "access control",
+                        "reader",
+                        "device",
+                        "door",
+                        "terminal",
+                        "gate",
+                    ]
+                    for kw in bio_keywords:
+                        if re.search(rf"\b{kw}\b", card_text, re.IGNORECASE):
+                            info["has_biometric"] = True
+                            info["biometric_details"] = f"Detected '{kw}' on attendance dashboard"
+                            break
+                    break
+        except Exception as e:
+            logger.debug(f"Error checking dashboard attendance card for swipes: {e}")
+
+        # 2. Check Swipes modal or Attendance Page to get detailed swipe door/device sources
+        try:
+            view_swipes_selectors = [
+                "a:has-text('View Swipes')",
+                "button:has-text('View Swipes')",
+                "button:has-text('Swipes')",
+                "a:has-text('Swipes')",
+                ".view-swipes",
+                "[data-automation-id='view-swipes']",
+            ]
+            modal_opened = False
+            for sel in view_swipes_selectors:
+                loc = page.locator(sel).first
+                if loc.is_visible(timeout=1000):
+                    loc.click()
+                    time.sleep(1.5)
+                    modal_opened = True
+                    break
+
+            if not modal_opened and not info["has_biometric"]:
+                try:
+                    page.goto(f"{self.base_url}/v3/portal/ess/attendance", wait_until="networkidle")
+                    time.sleep(2)
+                except Exception:
+                    pass
+
+            swipe_row_selectors = [
+                ".modal tr",
+                "gt-modal tr",
+                ".swipe-table tr",
+                ".swipes-list li",
+                "table tr",
+                ".swipe-row",
+            ]
+            for row_sel in swipe_row_selectors:
+                rows = page.locator(row_sel).all()
+                for r in rows:
+                    try:
+                        text = r.inner_text().strip()
+                        if not text or "Door" in text or "Swipe Time" in text:
+                            continue  # header row
+
+                        if re.search(r"\d{1,2}:\d{2}", text):
+                            info["has_swipes"] = True
+                            info["swipes"].append(text)
+
+                            text_lower = text.lower()
+                            is_physical_device = any(
+                                kw in text_lower
+                                for kw in [
+                                    "bio",
+                                    "device",
+                                    "turnstile",
+                                    "reader",
+                                    "gate",
+                                    "door",
+                                    "terminal",
+                                    "machine",
+                                    "access",
+                                    "essl",
+                                    "zkteco",
+                                    "matrix",
+                                ]
+                            )
+                            is_pure_web = "web" in text_lower or "portal" in text_lower
+
+                            if is_physical_device or (
+                                not is_pure_web and any(term in text_lower for term in ["in", "out"])
+                            ):
+                                info["has_biometric"] = True
+                                first_line = text.split("\n")[0] if "\n" in text else text[:60]
+                                info["biometric_details"] = f"{first_line.strip()}"
+                                break
+                    except Exception:
+                        continue
+                if info["has_biometric"]:
+                    break
+
+            if modal_opened:
+                close_btn = page.locator(
+                    ".modal button.close, .modal button:has-text('Close'), gt-modal button.close, [aria-label='Close']"
+                ).first
+                if close_btn.is_visible(timeout=1000):
+                    close_btn.click()
+                    time.sleep(0.5)
+
+            if "/v3/portal/ess/home" not in page.url:
+                page.goto(f"{self.base_url}/v3/portal/ess/home", wait_until="networkidle")
+                time.sleep(1)
+
+        except Exception as e:
+            logger.debug(f"Error checking detailed swipe list: {e}")
+
+        return info
+
     def get_status(self) -> dict:
         """Check current attendance status without performing a swipe."""
         with sync_playwright() as p:
@@ -388,23 +573,55 @@ class GreyTHRAutomation:
                 elements = self._find_swipe_elements(page)
 
                 is_off, off_reason = self.check_holiday_or_leave(page)
+                swipe_info = self.get_today_swipe_info(page)
+
+                is_signed_in = bool(elements["sign_out_btn"]) or bool(
+                    swipe_info["first_in"] and not swipe_info["last_out"]
+                )
+                worked_sec = calculate_worked_seconds(
+                    swipe_info["first_in"],
+                    swipe_info["last_out"],
+                    is_signed_in,
+                )
+                target_min_hours = config.get_min_work_hours()
+                min_sec = target_min_hours * 3600
+                worked_str = format_hours_minutes(worked_sec)
+                meets_min = worked_sec >= min_sec
+                deficit_sec = max(0.0, min_sec - worked_sec)
+                deficit_str = (
+                    f"Needs {format_hours_minutes(deficit_sec)} more"
+                    if not meets_min
+                    else f"Completed (>= {target_min_hours:.1f}h)"
+                )
 
                 page.screenshot(path=str(config.LAST_SCREENSHOT))
 
                 status = {
-                    "is_signed_in": bool(elements["sign_out_btn"]),
+                    "is_signed_in": is_signed_in,
                     "can_sign_in": bool(elements["sign_in_btn"]),
                     "can_sign_out": bool(elements["sign_out_btn"]),
                     "is_off": is_off,
                     "off_reason": off_reason or "Normal Working Day",
+                    "has_biometric": swipe_info["has_biometric"],
+                    "biometric_details": swipe_info["biometric_details"] or "None (Remote)",
+                    "first_in": swipe_info["first_in"] or "--",
+                    "last_out": swipe_info["last_out"] or "--",
+                    "hours_worked": worked_str,
+                    "meets_min_hours": meets_min,
+                    "hours_deficit": deficit_str,
+                    "min_hours_target": target_min_hours,
                     "details": elements["status_text"] or "No extra details found",
                     "screenshot": str(config.LAST_SCREENSHOT),
                 }
 
+                if status["has_biometric"]:
+                    logger.info(f"Office Biometric Detected: {status['biometric_details']}")
                 if status["is_signed_in"]:
-                    logger.info("Current Status: SIGNED IN (Sign Out button is active)")
+                    logger.info(
+                        f"Current Status: SIGNED IN (First In: {status['first_in']} | Worked: {worked_str} | {deficit_str})"
+                    )
                 elif status["can_sign_in"]:
-                    logger.info("Current Status: SIGNED OUT (Sign In button is active)")
+                    logger.info(f"Current Status: SIGNED OUT (Worked: {worked_str} | {deficit_str})")
                 else:
                     logger.warning("Could not definitively determine swipe status from buttons.")
 
@@ -415,21 +632,113 @@ class GreyTHRAutomation:
             finally:
                 context.close()
 
-    def swipe(self, action: str, force: bool = False) -> bool:
+    def _prevent_sleep(self, duration_seconds: float):
+        """Prevent macOS sleep during countdown using caffeinate."""
+        if platform.system() == "Darwin":
+            try:
+                proc = subprocess.Popen(["caffeinate", "-d", "-t", str(int(duration_seconds) + 60)])
+                return proc
+            except Exception as e:
+                logger.debug(f"Could not spawn caffeinate: {e}")
+        return None
+
+    def _wait_with_countdown(self, wait_seconds: float, label: str):
+        """Wait for specified duration with heartbeat log updates and sleep prevention."""
+        logger.info(f"⏳ {label}: Waiting {format_hours_minutes(wait_seconds)} ({int(wait_seconds)}s)...")
+        caffeine_proc = self._prevent_sleep(wait_seconds)
+        start_time = time.time()
+        try:
+            while True:
+                elapsed = time.time() - start_time
+                remaining = wait_seconds - elapsed
+                if remaining <= 0:
+                    break
+                step = min(30.0, remaining)
+                time.sleep(step)
+                # Log progress every ~5 minutes
+                if int(remaining) % 300 < 30 and remaining > 60:
+                    logger.info(f"⏳ {label}: {format_hours_minutes(remaining)} remaining...")
+        finally:
+            if caffeine_proc:
+                try:
+                    caffeine_proc.terminate()
+                except Exception:
+                    pass
+
+    def _perform_swipe_click(self, page: Page, action: str) -> bool:
+        """Find the target swipe button, click it, confirm modal if any, and wait for result."""
+        action_name = "Sign In" if action == "in" else "Sign Out"
+        elements = self._find_swipe_elements(page)
+        target_btn = elements["sign_in_btn"] if action == "in" else elements["sign_out_btn"]
+
+        if not target_btn:
+            logger.info(f"'{action_name}' button not found on Home. Checking /v3/portal/ess/attendance...")
+            page.goto(f"{self.base_url}/v3/portal/ess/attendance", wait_until="networkidle")
+            time.sleep(2)
+            elements = self._find_swipe_elements(page)
+            target_btn = elements["sign_in_btn"] if action == "in" else elements["sign_out_btn"]
+
+        if not target_btn:
+            page.screenshot(path=str(config.LAST_SCREENSHOT))
+            err = f"Could not find '{action_name}' button on the page. Saved screenshot to {config.LAST_SCREENSHOT}"
+            notify_failure(action, err)
+            raise RuntimeError(err)
+
+        logger.info(f"Clicking '{action_name}' button...")
+        target_btn.scroll_into_view_if_needed()
+        time.sleep(0.5)
+        target_btn.click()
+
+        # Handle confirmation dialog
+        time.sleep(1.5)
+        confirm_selectors = [
+            "button:has-text('Confirm')",
+            "button:has-text('Yes')",
+            "button:has-text('Submit')",
+            "button:has-text('Save')",
+            ".modal-footer button.btn-primary",
+            ".modal button:has-text('Sign In')",
+            ".modal button:has-text('Sign Out')",
+            "gt-modal button.btn-primary",
+        ]
+        for c_sel in confirm_selectors:
+            c_btn = page.locator(c_sel).first
+            if c_btn.is_visible(timeout=1500):
+                logger.info(f"Confirmation dialog detected. Clicking confirm ({c_sel})...")
+                c_btn.click()
+                time.sleep(1)
+                break
+
+        time.sleep(3)
+        page.screenshot(path=str(config.LAST_SCREENSHOT))
+        return True
+
+    def swipe(
+        self,
+        action: str,
+        force: bool = False,
+        no_wait: bool = False,
+        min_hours: Optional[float] = None,
+    ) -> bool:
         """
         Execute Swipe action ('in' or 'out').
         action: 'in' or 'out'
-        force: If True, bypass 'already signed in/out' checks and holiday/leave checks
+        force: If True, bypass 'already signed in/out' checks, holiday/leave, and biometric guards
+        no_wait: If True, do not wait or extend session for minimum 8-hour requirement
+        min_hours: Override required minimum hours for swipe out (default from .env, usually 8.0)
         """
         action = action.lower().strip()
         if action not in ("in", "out"):
             raise ValueError(f"Invalid swipe action: '{action}'. Must be 'in' or 'out'.")
 
         action_name = "Sign In" if action == "in" else "Sign Out"
+        target_hours_val = min_hours if min_hours is not None else config.get_min_work_hours()
+        target_sec = target_hours_val * 3600
+        buffer_sec = config.get_safety_buffer_minutes() * 60
 
         logger.info(f"--- Starting {action_name} Automation ---")
 
-        # Quick local weekend / configured holiday pre-check before browser launch
+        # 1. Quick local weekend / configured holiday pre-check before browser launch
         if not force:
             today = date.today()
             if is_weekend(today):
@@ -452,7 +761,7 @@ class GreyTHRAutomation:
             try:
                 self._ensure_authenticated(page, context)
 
-                # Portal Holiday & Leave verification
+                # 2. Portal Holiday & Leave verification
                 if not force and config.should_check_holidays_and_leaves():
                     is_off, off_reason = self.check_holiday_or_leave(page)
                     if is_off:
@@ -462,74 +771,141 @@ class GreyTHRAutomation:
                         return True
 
                 elements = self._find_swipe_elements(page)
+                swipe_info = self.get_today_swipe_info(page)
+                is_signed_in = bool(elements["sign_out_btn"]) or bool(
+                    swipe_info["first_in"] and not swipe_info["last_out"]
+                )
 
-                # Status validation
+                # 3. SWIPE IN LOGIC
                 if action == "in":
+                    if swipe_info["has_biometric"] and not force:
+                        msg = f"Office biometric punch detected ({swipe_info['biometric_details']}). Office attendance is already marked."
+                        logger.warning(msg)
+                        notify_office_skipped("in", msg)
+                        page.screenshot(path=str(config.LAST_SCREENSHOT))
+                        return True
+
+                    if swipe_info["first_in"] and not force:
+                        msg = f"Already swiped in today at {swipe_info['first_in']}. Attendance is already recorded."
+                        logger.warning(msg)
+                        notify_office_skipped("in", msg)
+                        page.screenshot(path=str(config.LAST_SCREENSHOT))
+                        return True
+
                     if elements["sign_out_btn"] and not elements["sign_in_btn"] and not force:
                         msg = "Already signed in! (Sign Out button is currently active). Pass --force to override."
                         logger.warning(msg)
                         notify_info("Sign In Skipped", msg)
                         page.screenshot(path=str(config.LAST_SCREENSHOT))
                         return True
-                    target_btn = elements["sign_in_btn"]
+
+                    self._perform_swipe_click(page, "in")
+                    context.storage_state(path=str(config.SESSION_FILE))
+                    notify_success("in", "Sign In executed successfully")
+                    logger.info("--- Sign In Completed Successfully ---")
+                    return True
+
+                # 4. SWIPE OUT LOGIC (WITH 8-HOUR RULE & AUTO-COMPENSATION)
                 else:  # action == "out"
-                    if elements["sign_in_btn"] and not elements["sign_out_btn"] and not force:
-                        msg = "Already signed out! (Sign In button is currently active). Pass --force to override."
-                        logger.warning(msg)
-                        notify_info("Sign Out Skipped", msg)
-                        page.screenshot(path=str(config.LAST_SCREENSHOT))
+                    worked_sec = calculate_worked_seconds(
+                        swipe_info["first_in"],
+                        swipe_info["last_out"],
+                        is_signed_in,
+                    )
+                    worked_str = format_hours_minutes(worked_sec)
+
+                    # Scenario A: User meets minimum 8 hours, OR force / no_wait is set
+                    if worked_sec >= target_sec or force or no_wait:
+                        if force or no_wait:
+                            logger.info(f"Bypassing minimum hours check (Worked: {worked_str})")
+                        else:
+                            logger.info(
+                                f"8-Hour Requirement Met: {worked_str} worked today (>= {target_hours_val:.1f}h target)."
+                            )
+
+                        if is_signed_in or elements["sign_out_btn"]:
+                            self._perform_swipe_click(page, "out")
+                            context.storage_state(path=str(config.SESSION_FILE))
+                            notify_success(
+                                "out",
+                                f"Sign Out executed successfully ({worked_str} total worked)",
+                            )
+                            logger.info(f"--- Sign Out Completed ({worked_str}) ---")
+                            return True
+                        else:
+                            msg = f"Already signed out today ({worked_str} total worked)."
+                            logger.info(msg)
+                            notify_info("Sign Out", msg)
+                            return True
+
+                    # Scenario B: Total worked time is LESS THAN 8 hours
+                    deficit_sec = target_sec - worked_sec
+                    total_wait_sec = deficit_sec + buffer_sec
+                    target_completion_dt = datetime.now() + timedelta(seconds=total_wait_sec)
+                    target_time_str = target_completion_dt.strftime("%I:%M %p")
+                    needed_str = format_hours_minutes(total_wait_sec)
+
+                    # Sub-case B1: User is currently Signed In -> Extend session and sign out at 8h
+                    if is_signed_in or elements["sign_out_btn"]:
+                        logger.info(
+                            f"⏳ 8-Hour Rule: Total worked so far is {worked_str} (< {target_hours_val:.1f}h). "
+                            f"Extending session by {needed_str}. Target sign-out: {target_time_str}."
+                        )
+                        notify_session_extended(worked_str, needed_str, target_time_str)
+
+                        # Wait for the remaining duration
+                        self._wait_with_countdown(total_wait_sec, f"8-Hour Extension (Target: {target_time_str})")
+
+                        # Click Sign Out once 8 hours are completed
+                        self._perform_swipe_click(page, "out")
+                        context.storage_state(path=str(config.SESSION_FILE))
+                        final_worked_str = format_hours_minutes(worked_sec + total_wait_sec)
+                        notify_success(
+                            "out",
+                            f"8-Hour requirement fulfilled ({final_worked_str} total). Signed Out successfully ✅",
+                        )
+                        logger.info(f"--- Sign Out Completed ({final_worked_str}) ---")
                         return True
-                    target_btn = elements["sign_out_btn"]
 
-                if not target_btn:
-                    # If target button not found on home, try attendance page
-                    logger.info("Swipe button not found on Home. Checking /v3/portal/ess/attendance...")
-                    page.goto(f"{self.base_url}/v3/portal/ess/attendance", wait_until="networkidle")
-                    time.sleep(2)
-                    elements = self._find_swipe_elements(page)
-                    target_btn = elements["sign_in_btn"] if action == "in" else elements["sign_out_btn"]
+                    # Sub-case B2: User is currently Signed Out (e.g. left office biometric machine early)
+                    else:
+                        if config.should_auto_compensate():
+                            logger.info(
+                                f"🏢 In-office biometric time was {worked_str} (< {target_hours_val:.1f}h). "
+                                f"Automatically signing in via Web at {datetime.now().strftime('%I:%M %p')} to compensate remaining {needed_str}. "
+                                f"Target sign-out: {target_time_str}."
+                            )
+                            notify_session_compensated(worked_str, needed_str, target_time_str)
 
-                if not target_btn:
-                    page.screenshot(path=str(config.LAST_SCREENSHOT))
-                    err = f"Could not find '{action_name}' button on the page. Saved screenshot to {config.LAST_SCREENSHOT}"
-                    notify_failure(action, err)
-                    raise RuntimeError(err)
+                            # 1. Sign In now
+                            self._perform_swipe_click(page, "in")
+                            context.storage_state(path=str(config.SESSION_FILE))
+                            logger.info(f"Signed in via Web. Session will stay active for {needed_str}...")
 
-                logger.info(f"Clicking '{action_name}' button...")
-                target_btn.scroll_into_view_if_needed()
-                time.sleep(0.5)
-                target_btn.click()
+                            # 2. Wait for deficit duration
+                            self._wait_with_countdown(
+                                total_wait_sec,
+                                f"8-Hour Auto-Compensation (Target: {target_time_str})",
+                            )
 
-                # Handle potential confirmation modal/dialog
-                time.sleep(1.5)
-                confirm_selectors = [
-                    "button:has-text('Confirm')",
-                    "button:has-text('Yes')",
-                    "button:has-text('Submit')",
-                    "button:has-text('Save')",
-                    ".modal-footer button.btn-primary",
-                    ".modal button:has-text('Sign In')",
-                    ".modal button:has-text('Sign Out')",
-                    "gt-modal button.btn-primary",
-                ]
-                for c_sel in confirm_selectors:
-                    c_btn = page.locator(c_sel).first
-                    if c_btn.is_visible(timeout=1500):
-                        logger.info(f"Confirmation dialog detected. Clicking confirm ({c_sel})...")
-                        c_btn.click()
-                        time.sleep(1)
-                        break
-
-                # Wait for request completion and potential success toast
-                time.sleep(3)
-                page.screenshot(path=str(config.LAST_SCREENSHOT))
-
-                # Save updated session
-                context.storage_state(path=str(config.SESSION_FILE))
-
-                notify_success(action, f"{action_name} executed successfully")
-                logger.info(f"--- {action_name} Completed Successfully ---")
-                return True
+                            # 3. Sign Out at target time
+                            self._perform_swipe_click(page, "out")
+                            context.storage_state(path=str(config.SESSION_FILE))
+                            final_worked_str = format_hours_minutes(worked_sec + total_wait_sec)
+                            notify_success(
+                                "out",
+                                f"8-Hour requirement fulfilled via compensation ({final_worked_str} total). Signed Out ✅",
+                            )
+                            logger.info(f"--- Sign Out Completed via Compensation ({final_worked_str}) ---")
+                            return True
+                        else:
+                            msg = (
+                                f"Worked time today was {worked_str} (< {target_hours_val:.1f}h), "
+                                f"but you are signed out and AUTO_COMPENSATE_HOURS is false."
+                            )
+                            logger.warning(msg)
+                            notify_info("Sign Out Skipped", msg)
+                            return True
 
             except Exception as e:
                 page.screenshot(path=str(config.LAST_SCREENSHOT))
@@ -538,3 +914,4 @@ class GreyTHRAutomation:
                 raise
             finally:
                 context.close()
+

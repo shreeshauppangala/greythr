@@ -83,3 +83,23 @@ def should_check_holidays_and_leaves() -> bool:
 def get_custom_holidays_str() -> str:
     return os.getenv("CUSTOM_HOLIDAYS", "").strip()
 
+
+def get_min_work_hours() -> float:
+    try:
+        return float(os.getenv("MIN_WORK_HOURS", "8.0").strip())
+    except ValueError:
+        return 8.0
+
+
+def get_safety_buffer_minutes() -> int:
+    try:
+        return int(os.getenv("SAFETY_BUFFER_MINUTES", "3").strip())
+    except ValueError:
+        return 3
+
+
+def should_auto_compensate() -> bool:
+    val = os.getenv("AUTO_COMPENSATE_HOURS", "true").strip().lower()
+    return val in ("true", "1", "yes")
+
+

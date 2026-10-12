@@ -6,13 +6,18 @@ An automated tool to manage greytHR **Sign In** and **Sign Out** (Web Swipes) on
 
 ## ✨ Features
 
+- **⏱️ 8-Hour Minimum Work Duration & Auto-Compensation**: Ensures your total daily hours reach at least 8 hours (or your configured `MIN_WORK_HOURS`) before signing out:
+  - **Session Extension**: If you are signed in and less than 8 hours have elapsed, it automatically holds and extends your session, signing out once 8 hours are completed.
+  - **Early Office Exit Auto-Adjustment**: If you visited the office for e.g. 5 hours and punched out at the office biometric machine, the automation automatically signs you back in via Web in the evening to compensate the remaining 3 hours, and signs out once the full 8 hours are completed.
+  - **Mac Sleep Prevention (`caffeinate`)**: Automatically keeps your Mac from sleeping during countdowns so the final sign-out triggers reliably on time.
+- **🏢 Automatic In-Office Biometric Detection**: If you visit the office and swipe at the physical biometric machine (turnstiles/access readers), greytHR immediately logs the punch. The automation automatically detects that you swiped at the office and skips both automated web swipe-in and web swipe-out. **Zero setup or input required.**
 - **🏖️ Automatic Holiday & Leave Detection**: Automatically checks your greytHR portal before swiping. If today is an approved/pending leave day, a company declared holiday, or a weekend, the swipe is automatically skipped with a desktop notification!
 - **🛡️ Intelligent Session Caching**: Saves authentication state to `session.json`, avoiding repetitive logins and keeping your account secure.
 - **⏳ Human-like Random Jitter**: Applies a configurable delay (e.g. 1–5 minutes) to scheduled swipes so you don't check in at the exact same second every day.
-- **🔔 Native macOS Notifications**: Alerts you instantly on your screen when a swipe succeeds, fails, or is skipped due to leave/holiday.
+- **🔔 Native macOS Notifications**: Alerts you instantly on your screen when a swipe succeeds, fails, or is extended/compensated to complete 8 hours.
 - **📸 Visual Screenshot Verification**: Automatically captures and overwrites `logs/last_swipe.png` after every run for instant visual confirmation.
 - **📅 macOS LaunchAgent Scheduling**: Native macOS background scheduling (`schedule.py`) for Monday through Friday shifts.
-- **⚡ Safety Checks & Force Override**: Prevents duplicate swipes (e.g. avoids swiping in if you are already signed in). Pass `--force` anytime you want to override holiday, leave, or duplicate checks.
+- **⚡ Safety Checks & Force Override**: Prevents duplicate swipes. Pass `--no-wait` or `--force` anytime you want to sign out immediately regardless of hours worked.
 
 ---
 

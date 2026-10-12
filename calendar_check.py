@@ -83,3 +83,70 @@ def is_today_in_range(start_str: str, end_str: Optional[str] = None, target_date
         end = start
 
     return start <= today <= end
+
+
+def parse_time_on_today(time_str: str) -> Optional[datetime]:
+    """Parse time string like '09:30 AM', '9:15 AM', '18:30', '9:30' into datetime for today."""
+    if not time_str:
+        return None
+    time_str = time_str.strip()
+    time_str = re.sub(r"\s+", " ", time_str)
+    today = date.today()
+
+    formats = [
+        "%I:%M %p",
+        "%I:%M%p",
+        "%H:%M",
+        "%I:%M:%S %p",
+        "%H:%M:%S",
+    ]
+    for fmt in formats:
+        try:
+            t = datetime.strptime(time_str, fmt).time()
+            return datetime.combine(today, t)
+        except ValueError:
+            continue
+    return None
+
+
+def format_hours_minutes(seconds: float) -> str:
+    """Format seconds into 'Xh Ym' string."""
+    if seconds < 0:
+        seconds = 0
+    total_minutes = int(seconds // 60)
+    hours = total_minutes // 60
+    mins = total_minutes % 60
+    return f"{hours}h {mins:02d}m"
+
+
+def calculate_worked_seconds(
+    first_in_str: Optional[str],
+    last_out_str: Optional[str],
+    is_currently_signed_in: bool,
+    now_dt: Optional[datetime] = None,
+) -> float:
+    """
+    Calculate total seconds worked so far today.
+    Handles both ongoing active sessions and completed in-office sessions.
+    """
+    now = now_dt or datetime.now()
+    if not first_in_str:
+        return 0.0
+
+    in_dt = parse_time_on_today(first_in_str)
+    if not in_dt:
+        return 0.0
+
+    # If currently signed in, elapsed time is from First In until Now
+    if is_currently_signed_in:
+        elapsed = (now - in_dt).total_seconds()
+        return max(0.0, elapsed)
+
+    # If currently signed out:
+    if last_out_str:
+        out_dt = parse_time_on_today(last_out_str)
+        if out_dt and out_dt >= in_dt:
+            return max(0.0, (out_dt - in_dt).total_seconds())
+
+    return 0.0
+

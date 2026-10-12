@@ -53,6 +53,17 @@ def main():
         help="Override max random delay minutes (default from .env)",
     )
     parser.add_argument(
+        "--min-hours",
+        type=float,
+        default=None,
+        help="Override minimum required work hours before sign out (default: 8.0)",
+    )
+    parser.add_argument(
+        "--no-wait",
+        action="store_true",
+        help="Do not extend session or wait for 8 hours; sign out immediately",
+    )
+    parser.add_argument(
         "--visible",
         "--headful",
         action="store_true",
@@ -75,18 +86,27 @@ def main():
             apply_random_delay(max_delay, args.no_delay)
 
             app = GreyTHRAutomation(headless=headless)
-            app.swipe(args.action, force=args.force)
+            app.swipe(
+                args.action,
+                force=args.force,
+                no_wait=args.no_wait,
+                min_hours=args.min_hours,
+            )
 
         elif args.action == "status":
             app = GreyTHRAutomation(headless=headless)
             res = app.get_status()
             print("\n=== greytHR Attendance Status ===")
-            print(f"Signed In:      {'YES ✅' if res['is_signed_in'] else 'NO ⚪'}")
-            print(f"Can Sign In:    {'YES' if res['can_sign_in'] else 'NO'}")
-            print(f"Can Sign Out:   {'YES' if res['can_sign_out'] else 'NO'}")
-            print(f"Holiday/Leave:  {'YES 🏖️ (' + res['off_reason'] + ')' if res.get('is_off') else 'Normal Working Day 💼'}")
-            print(f"Details:        {res['details']}")
-            print(f"Screenshot:     {res['screenshot']}\n")
+            print(f"Signed In:        {'YES ✅' if res['is_signed_in'] else 'NO ⚪'}")
+            print(f"Can Sign In:      {'YES' if res['can_sign_in'] else 'NO'}")
+            print(f"Can Sign Out:     {'YES' if res['can_sign_out'] else 'NO'}")
+            print(f"First In:         {res.get('first_in', '--')}")
+            print(f"Last Out:         {res.get('last_out', '--')}")
+            print(f"Hours Worked:     {res.get('hours_worked', '--')} ({res.get('hours_deficit', '')})")
+            print(f"Office Biometric: {'DETECTED 🏢 (' + res['biometric_details'] + ')' if res.get('has_biometric') else 'None (Remote 💻)'}")
+            print(f"Holiday/Leave:    {'YES 🏖️ (' + res['off_reason'] + ')' if res.get('is_off') else 'Normal Working Day 💼'}")
+            print(f"Details:          {res['details']}")
+            print(f"Screenshot:       {res['screenshot']}\n")
 
         elif args.action == "login":
             logger.info("Testing login credentials and caching session...")
