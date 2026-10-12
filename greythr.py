@@ -318,68 +318,94 @@ class GreyTHRAutomation:
         except Exception as e:
             logger.debug(f"Error checking dashboard widget: {e}")
 
-        # 4. Check Leave Applications Page
+        # 4. Check Official Holiday Calendar Page
+        # Exact URL: https://<domain>/v3/portal/ess/leave/holiday-calendar
         try:
-            logger.info("Checking greytHR Leave applications section...")
-            page.goto(f"{self.base_url}/v3/portal/ess/leave", wait_until="networkidle")
-            time.sleep(2)
+            logger.info("Checking greytHR Holiday calendar (portal/ess/leave/holiday-calendar)...")
+            page.goto(f"{self.base_url}/v3/portal/ess/leave/holiday-calendar", wait_until="networkidle")
+            time.sleep(1.5)
 
-            leave_rows = page.locator("tr, .leave-card, .table-row, gt-leave-card").all()
-            for row in leave_rows:
-                try:
-                    text = row.inner_text()
-                    text_lower = text.lower()
-                    is_active_status = any(
-                        s in text_lower
-                        for s in ["approved", "pending", "applied", "submitted"]
-                    ) and not any(
-                        s in text_lower
-                        for s in ["rejected", "cancelled", "withdrawn", "lapsed"]
-                    )
+            target_month_str = today.strftime("%b %Y").lower()  # e.g. "oct 2026"
+            target_day = today.day
 
-                    if is_active_status:
-                        date_matches = re.findall(
-                            r"\b\d{1,2}(?:st|nd|rd|th)?[\s\/\-\.]+(?:[A-Za-z]+|\d{1,2})[\s\/\-\.]+\d{2,4}\b",
-                            text,
-                        )
-                        if len(date_matches) >= 2:
-                            if is_today_in_range(date_matches[0], date_matches[1], today):
-                                leave_desc = text.split("\n")[0] if "\n" in text else text[:60]
-                                return True, f"Approved/Pending Leave covering today: {leave_desc.strip()} ({date_matches[0]} to {date_matches[1]})"
-                        elif len(date_matches) == 1:
-                            if is_today_in_range(date_matches[0], date_matches[0], today):
-                                leave_desc = text.split("\n")[0] if "\n" in text else text[:60]
-                                return True, f"Approved/Pending Leave covering today: {leave_desc.strip()} ({date_matches[0]})"
-                except Exception:
-                    continue
-        except Exception as e:
-            logger.debug(f"Error checking leave page: {e}")
-
-        # 5. Check Holiday List Page
-        try:
-            logger.info("Checking greytHR Holiday calendar section...")
-            page.goto(f"{self.base_url}/v3/portal/ess/holidays", wait_until="networkidle")
-            time.sleep(2)
-
-            holiday_rows = page.locator("tr, .holiday-card, .table-row, gt-holiday-card").all()
-            today_str_variants = [
-                today.strftime("%d %b"),
-                today.strftime("%d %B"),
-                today.strftime("%d-%b-%Y"),
-                today.strftime("%Y-%m-%d"),
-                today.strftime("%d/%m/%Y"),
-            ]
-            for row in holiday_rows:
-                try:
-                    text = row.inner_text()
-                    for tvar in today_str_variants:
-                        if tvar.lower() in text.lower():
-                            holiday_desc = text.split("\n")[0] if "\n" in text else text[:60]
-                            return True, f"Declared Company Holiday today: {holiday_desc.strip()}"
-                except Exception:
-                    continue
+            months = page.locator(".holiday-calendar-month").all()
+            for m in months:
+                m_title = m.locator(".month-title").first
+                if m_title.is_visible(timeout=500):
+                    title_text = m_title.inner_text().strip().lower()
+                    if target_month_str in title_text:
+                        items = m.locator(".month-holiday-list-item").all()
+                        for item in items:
+                            date_loc = item.locator(".holiday-date").first
+                            if date_loc.is_visible(timeout=500):
+                                try:
+                                    d_num = int(date_loc.inner_text().strip())
+                                    if d_num == target_day:
+                                        name_loc = item.locator("text-ellipsis, span.text-secondary").first
+                                        name = (
+                                            name_loc.inner_text().strip()
+                                            if name_loc.is_visible(timeout=500)
+                                            else item.inner_text().split("\n")[0].strip()
+                                        )
+                                        return True, f"Declared Company Holiday today: {name}"
+                                except ValueError:
+                                    continue
         except Exception as e:
             logger.debug(f"Error checking holiday calendar: {e}")
+
+        # 5. Check Pending Leaves Page
+        # Exact URL: https://<domain>/v3/portal/ess/leave/leave-workflow/pending
+        try:
+            logger.info("Checking greytHR Pending Leaves (portal/ess/leave/leave-workflow/pending)...")
+            page.goto(f"{self.base_url}/v3/portal/ess/leave/leave-workflow/pending", wait_until="networkidle")
+            time.sleep(1.5)
+
+            ranges = page.locator("gt-leave-range").all()
+            for r in ranges:
+                dates = r.locator(".date").all_inner_texts()
+                if len(dates) >= 2:
+                    if is_today_in_range(dates[0], dates[1], today):
+                        return True, f"Pending Leave covering today ({dates[0]} to {dates[1]})"
+                elif len(dates) == 1:
+                    if is_today_in_range(dates[0], dates[0], today):
+                        return True, f"Pending Leave covering today ({dates[0]})"
+        except Exception as e:
+            logger.debug(f"Error checking pending leaves: {e}")
+
+        # 6. Check History (Approved) Leaves Page
+        # Exact URL: https://<domain>/v3/portal/ess/leave/leave-workflow/history
+        try:
+            logger.info("Checking greytHR Approved Leaves (portal/ess/leave/leave-workflow/history)...")
+            page.goto(f"{self.base_url}/v3/portal/ess/leave/leave-workflow/history", wait_until="networkidle")
+            time.sleep(1.5)
+
+            ranges = page.locator("gt-leave-range").all()
+            for r in ranges:
+                try:
+                    parent_card = r.locator(
+                        "xpath=ancestor::div[contains(@class, 'panel') or contains(@class, 'card') or contains(@class, 'accordion')][1]"
+                    )
+                    status_loc = parent_card.locator(".leave-workflow-card-header-item-status").first
+                    status_text = (
+                        status_loc.text_content().strip().upper()
+                        if status_loc.count() > 0
+                        else "APPROVED"
+                    )
+                except Exception:
+                    status_text = "APPROVED"
+
+                if "APPROVED" in status_text and not any(
+                    neg in status_text for neg in ["REJECT", "CANCEL", "WITHDRAW", "LAPSE"]
+                ):
+                    dates = r.locator(".date").all_inner_texts()
+                    if len(dates) >= 2:
+                        if is_today_in_range(dates[0], dates[1], today):
+                            return True, f"Approved Leave covering today ({dates[0]} to {dates[1]})"
+                    elif len(dates) == 1:
+                        if is_today_in_range(dates[0], dates[0], today):
+                            return True, f"Approved Leave covering today ({dates[0]})"
+        except Exception as e:
+            logger.debug(f"Error checking history leaves: {e}")
 
         # Restore navigation back to Home
         try:
