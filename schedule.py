@@ -48,6 +48,8 @@ def build_plist_content(label: str, action: str, hour: int, minute: int) -> str:
             <integer>{minute}</integer>
         </dict>\n"""
 
+    # Note: Wrapped with /usr/bin/caffeinate -dimsu so macOS stays awake with lid closed
+    # until swipe execution and modal handling finish completely.
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -56,6 +58,8 @@ def build_plist_content(label: str, action: str, hour: int, minute: int) -> str:
     <string>{label}</string>
     <key>ProgramArguments</key>
     <array>
+        <string>/usr/bin/caffeinate</string>
+        <string>-dimsu</string>
         <string>{python_bin}</string>
         <string>{script_path}</string>
         <string>{action}</string>
@@ -77,12 +81,68 @@ def build_plist_content(label: str, action: str, hour: int, minute: int) -> str:
 """
 
 
+def compute_wake_time(time_str: str, offset_mins: int = 5) -> str:
+    """Subtract offset_mins from HH:MM string and return HH:MM:SS."""
+    h, m = parse_time(time_str)
+    total_mins = h * 60 + m - offset_mins
+    if total_mins < 0:
+        total_mins += 24 * 60
+    wh = total_mins // 60
+    wm = total_mins % 60
+    return f"{wh:02d}:{wm:02d}:00"
+
+
+def setup_rtc_wake(in_time_str: str, out_time_str: str):
+    """
+    Configure hardware Real-Time Clock (RTC) wake timers in macOS using pmset.
+    Enables your Mac to wake up automatically from sleep even when the lid is closed.
+    """
+    wake_in = compute_wake_time(in_time_str, offset_mins=5)
+    wake_out = compute_wake_time(out_time_str, offset_mins=5)
+
+    is_root = os.geteuid() == 0
+
+    print("\n⏰ Configuring macOS Hardware RTC Wake Timers (Lid-Closed Waking)...")
+    print(f"   • Morning Shift: {in_time_str}  -> Hardware Wake set to: {wake_in} (Mon-Fri)")
+    print(f"   • Evening Shift: {out_time_str} -> Hardware Wake set to: {wake_out} (Mon-Fri)")
+
+    # Morning recurring wake command
+    cmd_repeat = ["pmset", "repeat", "wakeorpoweron", "MTWRF", wake_in]
+
+    if is_root:
+        res = subprocess.run(cmd_repeat, capture_output=True, text=True)
+        if res.returncode == 0:
+            print(f"✅ Recurring morning wake scheduled successfully: {wake_in} (MTWRF)")
+        else:
+            print(f"⚠️  pmset repeat returned: {res.stderr.strip()}")
+
+        # Schedule upcoming evening wakes for next 14 weekdays
+        from datetime import datetime, timedelta
+        now = datetime.now()
+        scheduled_count = 0
+        for day_offset in range(14):
+            dt = now + timedelta(days=day_offset)
+            if dt.weekday() < 5:  # Monday to Friday
+                date_str = dt.strftime("%m/%d/%y")
+                out_wake_dt = f"{date_str} {wake_out}"
+                sched_cmd = ["pmset", "schedule", "wake", out_wake_dt]
+                s_res = subprocess.run(sched_cmd, capture_output=True, text=True)
+                if s_res.returncode == 0:
+                    scheduled_count += 1
+        print(f"✅ Scheduled evening hardware wakes for next {scheduled_count} weekdays at {wake_out}.\n")
+    else:
+        print("\n🔒 Hardware power scheduling requires administrator (sudo) privileges.")
+        print("To activate automated RTC wakes so your Mac wakes while the lid is closed, run:")
+        print(f"\n   sudo pmset repeat wakeorpoweron MTWRF {wake_in}\n")
+        print("💡 Note: For closed-lid operation, make sure your Mac is connected to its power adapter.")
+
+
 def install_launchd(in_time_str: str, out_time_str: str):
     LAUNCH_AGENTS_DIR.mkdir(parents=True, exist_ok=True)
     in_h, in_m = parse_time(in_time_str)
     out_h, out_m = parse_time(out_time_str)
 
-    # 1. Write plist files
+    # 1. Write plist files with caffeinate wrapper
     in_content = build_plist_content(SWIPE_IN_LABEL, "in", in_h, in_m)
     out_content = build_plist_content(SWIPE_OUT_LABEL, "out", out_h, out_m)
 
@@ -102,7 +162,10 @@ def install_launchd(in_time_str: str, out_time_str: str):
     print(f"📅 Schedule (Monday - Friday):")
     print(f"   • Sign In:  {in_time_str} (+ up to {config.get_random_delay_max()} mins random jitter)")
     print(f"   • Sign Out: {out_time_str} (+ up to {config.get_random_delay_max()} mins random jitter)")
+    print(f"   • Power Guard: Wrapped with /usr/bin/caffeinate -dimsu to prevent sleep while executing.")
     print(f"Logs: {config.LOGS_DIR}\n")
+
+    setup_rtc_wake(in_time_str, out_time_str)
 
 
 def uninstall_launchd():
@@ -131,6 +194,14 @@ def check_status():
         print(f"Loaded in launchctl:")
         print(f"   • {SWIPE_IN_LABEL}:  {'YES' if in_running else 'NO'}")
         print(f"   • {SWIPE_OUT_LABEL}: {'YES' if out_running else 'NO'}")
+
+    # Check pmset hardware wake schedule
+    print("\nHardware RTC Scheduled Wake Events (pmset):")
+    try:
+        p_res = subprocess.run(["pmset", "-g", "sched"], capture_output=True, text=True)
+        print(p_res.stdout.strip() or "None scheduled")
+    except Exception as e:
+        print(f"Error querying pmset: {e}")
     print("")
 
 
@@ -141,11 +212,12 @@ def main():
     )
     parser.add_argument(
         "command",
-        choices=["install", "uninstall", "status"],
+        choices=["install", "uninstall", "status", "wake"],
         help="Command to run:\n"
         "  install   : Register LaunchAgents for automated weekday swipes\n"
         "  uninstall : Remove scheduled LaunchAgents\n"
-        "  status    : Check current scheduler status",
+        "  status    : Check current scheduler status & hardware wake events\n"
+        "  wake      : Configure hardware RTC wake schedule (requires sudo)",
     )
     default_in, default_out = config.get_shift_timings()
     parser.add_argument(
@@ -167,6 +239,8 @@ def main():
         uninstall_launchd()
     elif args.command == "status":
         check_status()
+    elif args.command == "wake":
+        setup_rtc_wake(args.in_time, args.out_time)
 
 
 if __name__ == "__main__":

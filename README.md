@@ -119,6 +119,21 @@ The tool includes a scheduler using macOS native `launchd` (LaunchAgents):
 ./run.sh schedule status
 ```
 
+### Lid-Closed Operation (Running when Mac is Closed/Sleeping)
+
+To make your Mac automatically wake up from sleep and run swipes even when the lid is closed:
+
+1. **Keep Connected to Power Adapter**: Ensure your MacBook is connected to its charger (MagSafe/USB-C) on your desk.
+2. **Enable Hardware RTC Wake (One-time command)**:
+
+   ```bash
+   sudo ./run.sh schedule wake
+   ```
+
+   *(Or set recurring morning wake directly: `sudo pmset repeat wakeorpoweron MTWRF 09:25:00`)*
+
+The LaunchAgents are automatically wrapped with macOS `/usr/bin/caffeinate -dimsu`, which prevents your Mac from falling back asleep until the swipe and modal completion finish.
+
 ### Remove Scheduled Automation
 
 ```bash
