@@ -24,12 +24,15 @@ An automated tool to manage greytHR **Sign In** and **Sign Out** (Web Swipes) on
 ## 🚀 Quickstart
 
 ### 1. Configure Credentials
+
 Copy `.env.example` to `.env`:
+
 ```bash
 cp .env.example .env
 ```
 
 Open `.env` and fill in your details:
+
 ```ini
 # Company subdomain (e.g. "acme" or "acme.greythr.com")
 GREYTHR_DOMAIN=yourcompany.greythr.com
@@ -59,18 +62,23 @@ SWIPE_OUT_TIME=18:30
 Use the `./run.sh` script (or run via `.venv/bin/python3 swipe.py`):
 
 ### 1. Test Login & Save Session
+
 ```bash
 ./run.sh login
 ```
+
 *(Tip: Add `--visible` if you want to watch the browser log in)*
 
 ### 2. Check Current Status
+
 ```bash
 ./run.sh status
 ```
+
 Outputs whether you are currently signed in or out, plus saves `logs/last_swipe.png`.
 
 ### 3. Manual Swipes (Sign In / Sign Out)
+
 ```bash
 # Sign In (with random jitter)
 ./run.sh in
@@ -95,6 +103,7 @@ Outputs whether you are currently signed in or out, plus saves `logs/last_swipe.
 The tool includes a scheduler using macOS native `launchd` (LaunchAgents):
 
 ### Install Weekday Schedule (Mon–Fri)
+
 ```bash
 # Uses timings defined in .env (e.g. 09:30 and 18:30)
 ./run.sh schedule install
@@ -104,11 +113,13 @@ The tool includes a scheduler using macOS native `launchd` (LaunchAgents):
 ```
 
 ### Check Scheduler Status
+
 ```bash
 ./run.sh schedule status
 ```
 
 ### Remove Scheduled Automation
+
 ```bash
 ./run.sh schedule uninstall
 ```
@@ -117,7 +128,7 @@ The tool includes a scheduler using macOS native `launchd` (LaunchAgents):
 
 ## 📁 Project Structure
 
-```
+```bash
 ├── .env.example       # Template environment configuration
 ├── .gitignore          # Ignores credentials, session, and logs
 ├── config.py           # Configuration loader & validator
@@ -134,9 +145,11 @@ The tool includes a scheduler using macOS native `launchd` (LaunchAgents):
 ## 🔍 Troubleshooting
 
 - **Check logs:**
+
   ```bash
   tail -f logs/swipe.log
   ```
+
 - **View last page screenshot:**
   Open `logs/last_swipe.png` in Finder or your editor to see what the portal looked like during the last execution.
 - **Visible Debugging:**
