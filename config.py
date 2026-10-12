@@ -58,15 +58,7 @@ def should_notify() -> bool:
     return val in ("true", "1", "yes")
 
 
-def get_geolocation() -> dict or None:
-    lat = os.getenv("LOCATION_LATITUDE")
-    lon = os.getenv("LOCATION_LONGITUDE")
-    if lat and lon:
-        try:
-            return {"latitude": float(lat), "longitude": float(lon)}
-        except ValueError:
-            return None
-    return None
+
 
 
 def get_shift_timings() -> tuple[str, str]:
@@ -101,5 +93,14 @@ def get_safety_buffer_minutes() -> int:
 def should_auto_compensate() -> bool:
     val = os.getenv("AUTO_COMPENSATE_HOURS", "true").strip().lower()
     return val in ("true", "1", "yes")
+
+
+def get_work_location() -> str:
+    return os.getenv("WORK_LOCATION", "Work from Home").strip()
+
+
+def get_work_location_remarks() -> str:
+    return os.getenv("WORK_LOCATION_REMARKS", "").strip()
+
 
 

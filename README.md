@@ -6,6 +6,7 @@ An automated tool to manage greytHR **Sign In** and **Sign Out** (Web Swipes) on
 
 ## ✨ Features
 
+- **📍 Work Location Modal Automation ("Tell us your work location.")**: Automatically detects the greytHR work location popup, selects your work location from the dropdown (default: `"Work from Home"`), fills remarks if configured, and submits the modal seamlessly.
 - **⏱️ 8-Hour Minimum Work Duration & Auto-Compensation**: Ensures your total daily hours reach at least 8 hours (or your configured `MIN_WORK_HOURS`) before signing out:
   - **Session Extension**: If you are signed in and less than 8 hours have elapsed, it automatically holds and extends your session, signing out once 8 hours are completed.
   - **Early Office Exit Auto-Adjustment**: If you visited the office for e.g. 5 hours and punched out at the office biometric machine, the automation automatically signs you back in via Web in the evening to compensate the remaining 3 hours, and signs out once the full 8 hours are completed.
@@ -132,6 +133,7 @@ The tool includes a scheduler using macOS native `launchd` (LaunchAgents):
 ├── .env.example       # Template environment configuration
 ├── .gitignore          # Ignores credentials, session, and logs
 ├── config.py           # Configuration loader & validator
+├── calendar_check.py   # Calendar, date parser & hours calculator
 ├── notifier.py         # macOS AppleScript notifications & logger
 ├── greythr.py          # Playwright browser automation core
 ├── swipe.py            # CLI entry point (in, out, status, login)

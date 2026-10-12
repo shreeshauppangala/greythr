@@ -32,7 +32,6 @@ class GreyTHRAutomation:
         self.base_url = config.get_base_url()
         self.user_id, self.password = config.get_credentials()
         self.headless = config.is_headless() if headless is None else headless
-        self.geo = config.get_geolocation()
 
     def _create_browser_context(self, p) -> Tuple[BrowserContext, Page]:
         """Launch browser and initialize context with persisted session if available."""
@@ -54,11 +53,6 @@ class GreyTHRAutomation:
                 "Chrome/124.0.0.0 Safari/537.36"
             ),
         }
-
-        # Inject Geolocation permissions if configured
-        if self.geo:
-            context_kwargs["geolocation"] = self.geo
-            context_kwargs["permissions"] = ["geolocation"]
 
         # Restore session state if exists
         if config.SESSION_FILE.exists():
@@ -665,6 +659,124 @@ class GreyTHRAutomation:
                 except Exception:
                     pass
 
+    def _handle_work_location_modal(self, page: Page, action: str) -> bool:
+        """
+        Handle greytHR 'Tell us your work location.' modal dialog (Sign-In/Sign-Out location popup).
+        Selects work location (e.g. 'Work from Home' or 'Office'), enters remarks if configured,
+        and submits the modal.
+        """
+        action_name = "Sign In" if action == "in" else "Sign Out"
+        target_location = config.get_work_location()
+        remarks = config.get_work_location_remarks()
+
+        # Check if the modal is present
+        modal_indicators = [
+            "text=Tell us your work location",
+            "text=Enter Sign-Out Location",
+            "text=Enter Sign-In Location",
+            "[placeholder*='Enter Reason']",
+            "textarea[placeholder*='Enter Reason']",
+        ]
+        is_modal_open = False
+        for ind in modal_indicators:
+            if page.locator(ind).first.is_visible(timeout=1500):
+                is_modal_open = True
+                break
+
+        if not is_modal_open:
+            return False
+
+        logger.info(f"📍 'Tell us your work location' modal detected! Selecting '{target_location}'...")
+
+        # 1. Handle location dropdown
+        try:
+            # Check if target location is already visible in dropdown
+            already_selected = False
+            current_selected_locator = page.locator(f"text={target_location}").first
+            if current_selected_locator.is_visible(timeout=500):
+                already_selected = True
+                logger.info(f"Location is already set to '{target_location}'.")
+
+            if not already_selected:
+                dropdown_triggers = [
+                    "ng-select",
+                    "gt-select",
+                    ".ng-select-container",
+                    ".select-control",
+                    "div[role='combobox']",
+                    "select",
+                    "div:has-text('Enter Sign-Out Location') ~ div",
+                    "div:has-text('Enter Sign-In Location') ~ div",
+                    ".ng-arrow-wrapper",
+                    ".dropdown-toggle",
+                ]
+                opened = False
+                for dt in dropdown_triggers:
+                    loc = page.locator(dt).first
+                    if loc.is_visible(timeout=500):
+                        if loc.evaluate("el => el.tagName.toLowerCase()") == "select":
+                            loc.select_option(label=target_location)
+                            opened = True
+                            break
+                        else:
+                            loc.click()
+                            time.sleep(0.5)
+                            opened = True
+                            break
+
+                if opened:
+                    option_selectors = [
+                        f"div[role='option']:has-text('{target_location}')",
+                        f".ng-option:has-text('{target_location}')",
+                        f"li:has-text('{target_location}')",
+                        f".dropdown-item:has-text('{target_location}')",
+                        f"span:has-text('{target_location}')",
+                    ]
+                    for opt_sel in option_selectors:
+                        opt_loc = page.locator(opt_sel).first
+                        if opt_loc.is_visible(timeout=1000):
+                            opt_loc.click()
+                            time.sleep(0.5)
+                            logger.info(f"Selected location option: '{target_location}'.")
+                            break
+        except Exception as e:
+            logger.debug(f"Note during location dropdown handling: {e}")
+
+        # 2. Handle Remarks if needed
+        if remarks:
+            try:
+                textarea = page.locator("textarea[placeholder*='Enter Reason'], textarea").first
+                if textarea.is_visible(timeout=500):
+                    textarea.fill(remarks)
+                    logger.info(f"Filled remarks: '{remarks}'.")
+            except Exception as e:
+                logger.debug(f"Note during remarks filling: {e}")
+
+        # 3. Click Submit button in the modal
+        time.sleep(0.5)
+        modal_submit_selectors = [
+            f".modal button:has-text('{action_name}')",
+            f"gt-modal button:has-text('{action_name}')",
+            f"[role='dialog'] button:has-text('{action_name}')",
+            f"button.btn-primary:has-text('{action_name}')",
+            f"button:has-text('{action_name}')",
+            "button.btn-primary",
+        ]
+        clicked = False
+        for btn_sel in modal_submit_selectors:
+            locs = page.locator(btn_sel).all()
+            for loc in reversed(locs):  # Modal button is typically the last in the DOM
+                if loc.is_visible(timeout=500):
+                    logger.info(f"Clicking modal '{action_name}' button ({btn_sel})...")
+                    loc.click()
+                    clicked = True
+                    break
+            if clicked:
+                break
+
+        time.sleep(2)
+        return True
+
     def _perform_swipe_click(self, page: Page, action: str) -> bool:
         """Find the target swipe button, click it, confirm modal if any, and wait for result."""
         action_name = "Sign In" if action == "in" else "Sign Out"
@@ -689,25 +801,28 @@ class GreyTHRAutomation:
         time.sleep(0.5)
         target_btn.click()
 
-        # Handle confirmation dialog
+        # Handle "Tell us your work location." modal or other confirmation dialogs
         time.sleep(1.5)
-        confirm_selectors = [
-            "button:has-text('Confirm')",
-            "button:has-text('Yes')",
-            "button:has-text('Submit')",
-            "button:has-text('Save')",
-            ".modal-footer button.btn-primary",
-            ".modal button:has-text('Sign In')",
-            ".modal button:has-text('Sign Out')",
-            "gt-modal button.btn-primary",
-        ]
-        for c_sel in confirm_selectors:
-            c_btn = page.locator(c_sel).first
-            if c_btn.is_visible(timeout=1500):
-                logger.info(f"Confirmation dialog detected. Clicking confirm ({c_sel})...")
-                c_btn.click()
-                time.sleep(1)
-                break
+        handled_loc_modal = self._handle_work_location_modal(page, action)
+
+        if not handled_loc_modal:
+            confirm_selectors = [
+                "button:has-text('Confirm')",
+                "button:has-text('Yes')",
+                "button:has-text('Submit')",
+                "button:has-text('Save')",
+                ".modal-footer button.btn-primary",
+                ".modal button:has-text('Sign In')",
+                ".modal button:has-text('Sign Out')",
+                "gt-modal button.btn-primary",
+            ]
+            for c_sel in confirm_selectors:
+                c_btn = page.locator(c_sel).first
+                if c_btn.is_visible(timeout=1500):
+                    logger.info(f"Confirmation dialog detected. Clicking confirm ({c_sel})...")
+                    c_btn.click()
+                    time.sleep(1)
+                    break
 
         time.sleep(3)
         page.screenshot(path=str(config.LAST_SCREENSHOT))
