@@ -16,6 +16,7 @@ An automated tool to manage greytHR **Sign In** and **Sign Out** (Web Swipes) on
 - **🛡️ Intelligent Session Caching**: Saves authentication state to `session.json`, avoiding repetitive logins and keeping your account secure.
 - **⏳ Human-like Random Jitter**: Applies a configurable delay (e.g. 1–5 minutes) to scheduled swipes so you don't check in at the exact same second every day.
 - **🔔 Native macOS Notifications**: Alerts you instantly on your screen when a swipe succeeds, fails, or is extended/compensated to complete 8 hours.
+- **📱 Instant Mobile Alerts (Gmail)**: Receive instant email notifications with swipe screenshots directly on your mobile phone whenever a swipe is executed, skipped, or extended while away from your Mac.
 - **📸 Visual Screenshot Verification**: Automatically captures and overwrites `logs/last_swipe.png` after every run for instant visual confirmation.
 - **📅 macOS LaunchAgent Scheduling**: Native macOS background scheduling (`schedule.py`) for Monday through Friday shifts.
 - **⚡ Safety Checks & Force Override**: Prevents duplicate swipes. Pass `--no-wait` or `--force` anytime you want to sign out immediately regardless of hours worked.
@@ -50,6 +51,10 @@ RANDOM_DELAY_MAX_MINUTES=5
 
 # Native macOS notifications
 NOTIFY_MACOS=true
+
+# Instant mobile push alerts (Gmail App Password)
+GMAIL_SENDER=your_email@gmail.com
+GMAIL_APP_PASSWORD=abcd efgh ijkl mnop
 
 # Shift timings (24-hour format HH:MM, Mon-Fri)
 SWIPE_IN_TIME=09:30

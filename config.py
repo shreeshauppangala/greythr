@@ -103,4 +103,22 @@ def get_work_location_remarks() -> str:
     return os.getenv("WORK_LOCATION_REMARKS", "").strip()
 
 
+def get_gmail_sender() -> str:
+    """Return Gmail sender address for mobile email alerts."""
+    return os.getenv("GMAIL_SENDER", "").strip()
+
+
+def get_gmail_app_password() -> str:
+    """Return Gmail 16-character App Password."""
+    return os.getenv("GMAIL_APP_PASSWORD", "").strip()
+
+
+def get_notification_email() -> str:
+    """Return recipient email address (defaults to sender email if not set)."""
+    recipient = os.getenv("NOTIFICATION_EMAIL", "").strip()
+    return recipient if recipient else get_gmail_sender()
+
+
+
+
 

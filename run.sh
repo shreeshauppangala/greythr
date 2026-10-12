@@ -17,6 +17,10 @@ case "$1" in
         shift
         "$PYTHON_EXEC" "$SCRIPT_DIR/schedule.py" "$@"
         ;;
+    test-email|test-mobile)
+        shift
+        "$PYTHON_EXEC" "$SCRIPT_DIR/notifier.py" "$@"
+        ;;
     *)
         echo "Usage: ./run.sh {in|out|status|login|schedule} [options]"
         echo ""
