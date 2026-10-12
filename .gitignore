@@ -1,0 +1,20 @@
+# Environment & Credentials
+.env
+session.json
+*.session.json
+
+# Virtual Environment
+.venv/
+env/
+venv/
+
+# Logs & Artifacts
+logs/
+*.log
+*.png
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
