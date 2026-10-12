@@ -1,5 +1,5 @@
 from datetime import datetime, date
-from typing import List, Optional
+from typing import List, Optional, Tuple, Dict, Any
 import re
 import config
 from notifier import logger
@@ -119,6 +119,85 @@ def format_hours_minutes(seconds: float) -> str:
     return f"{hours}h {mins:02d}m"
 
 
+def calculate_worked_seconds_from_swipes(
+    swipes: List[dict],
+    is_currently_signed_in: bool,
+    now_dt: Optional[datetime] = None,
+) -> Tuple[float, Optional[str], Optional[str]]:
+    """
+    Calculate total working seconds by accumulating paired (IN -> OUT) swipe intervals for today.
+    If the employee is currently signed in, also includes elapsed time from the latest active IN to now.
+
+    swipes is a list of dicts:
+        [{"time": "17:01:33", "direction": "IN", "door": "-"}]
+
+    Returns:
+        (total_worked_seconds, first_in_display_str, last_out_display_str)
+    """
+    now = now_dt or datetime.now()
+    if not swipes:
+        return 0.0, None, None
+
+    parsed = []
+    for s in swipes:
+        t_str = str(s.get("time", "")).strip()
+        direction = str(s.get("direction", "")).upper().strip()
+        dt = parse_time_on_today(t_str)
+        if dt:
+            parsed.append({
+                "dt": dt,
+                "direction": direction,
+                "door": s.get("door", "-"),
+                "time_str": t_str,
+            })
+
+    if not parsed:
+        return 0.0, None, None
+
+    # Sort chronologically (earliest to latest)
+    parsed.sort(key=lambda x: x["dt"])
+
+    first_in_dt = None
+    last_out_dt = None
+    total_seconds = 0.0
+    current_in_dt = None
+
+    for s in parsed:
+        direction = s["direction"]
+        dt = s["dt"]
+
+        if "IN" in direction and "OUT" not in direction:
+            if first_in_dt is None:
+                first_in_dt = dt
+            if current_in_dt is None:
+                current_in_dt = dt
+            # If already in, keep earlier IN
+        elif "OUT" in direction:
+            last_out_dt = dt
+            if current_in_dt is not None:
+                duration = (dt - current_in_dt).total_seconds()
+                if duration > 0:
+                    total_seconds += duration
+                current_in_dt = None
+
+    # If employee is currently signed in, add time from the active IN session up to now
+    if is_currently_signed_in:
+        if current_in_dt is not None:
+            active_duration = (now - current_in_dt).total_seconds()
+            if active_duration > 0:
+                total_seconds += active_duration
+        elif parsed:
+            # If UI says signed in, but latest swipe wasn't marked IN, use latest swipe time
+            latest_dt = parsed[-1]["dt"]
+            if now > latest_dt:
+                total_seconds += (now - latest_dt).total_seconds()
+
+    first_in_str = first_in_dt.strftime("%I:%M %p") if first_in_dt else None
+    last_out_str = last_out_dt.strftime("%I:%M %p") if last_out_dt else None
+
+    return max(0.0, total_seconds), first_in_str, last_out_str
+
+
 def calculate_worked_seconds(
     first_in_str: Optional[str],
     last_out_str: Optional[str],
@@ -126,8 +205,7 @@ def calculate_worked_seconds(
     now_dt: Optional[datetime] = None,
 ) -> float:
     """
-    Calculate total seconds worked so far today.
-    Handles both ongoing active sessions and completed in-office sessions.
+    Fallback calculation of total seconds worked so far today from first_in / last_out strings.
     """
     now = now_dt or datetime.now()
     if not first_in_str:

@@ -13,7 +13,9 @@ from calendar_check import (
     get_custom_holidays,
     is_today_in_range,
     calculate_worked_seconds,
+    calculate_worked_seconds_from_swipes,
     format_hours_minutes,
+    parse_time_on_today,
 )
 from notifier import (
     logger,
@@ -416,171 +418,140 @@ class GreyTHRAutomation:
 
         return False, None
 
-    def get_today_swipe_info(self, page: Page) -> dict:
+    def get_today_swipe_info(self, page: Page, is_signed_in: bool = False) -> dict:
         """
-        Analyze today's attendance swipes to detect:
-        1. Whether any swipes have already occurred today (First In / Last Out).
-        2. Whether any swipe originated from an office biometric machine (access reader, turnstile, etc.).
+        Analyze today's attendance swipes to calculate:
+        1. Exact worked hours by accumulating intervals from all swipes today (IN -> OUT).
+        2. First In and Last Out times.
+        3. Real physical biometric detection (ignoring web/remote swipes).
         """
         info = {
             "has_swipes": False,
             "first_in": None,
             "last_out": None,
+            "worked_seconds": 0.0,
             "has_biometric": False,
             "biometric_details": None,
             "swipes": [],
+            "raw_swipes": [],
         }
 
-        # 1. Inspect Home Dashboard Attendance widget text
-        try:
-            swipe_card_selectors = [
-                "gt-swipe",
-                ".attendance-swipe",
-                "gt-attendance",
-                ".swipe-details",
-                ".gt-swipe-container",
-            ]
-            for sel in swipe_card_selectors:
-                loc = page.locator(sel).first
-                if loc.is_visible(timeout=1000):
-                    card_text = loc.inner_text()
-
-                    # Extract First In time (e.g. "First In: 09:12 AM" or "In Time: 09:12")
-                    m_in = re.search(
-                        r"(?:first\s*in|in\s*time|swipe\s*in)[\s:]+([0-9]{1,2}:[0-9]{2}(?:\s*[AaPp][Mm])?)",
-                        card_text,
-                        re.IGNORECASE,
-                    )
-                    if m_in:
-                        val = m_in.group(1).strip()
-                        if val != "--:--":
-                            info["first_in"] = val
-                            info["has_swipes"] = True
-
-                    # Extract Last Out time (e.g. "Last Out: 06:15 PM" or "Out Time: 18:15")
-                    m_out = re.search(
-                        r"(?:last\s*out|out\s*time|swipe\s*out)[\s:]+([0-9]{1,2}:[0-9]{2}(?:\s*[AaPp][Mm])?)",
-                        card_text,
-                        re.IGNORECASE,
-                    )
-                    if m_out:
-                        val = m_out.group(1).strip()
-                        if val != "--:--":
-                            info["last_out"] = val
-                            info["has_swipes"] = True
-
-                    # Check for explicit biometric keywords on the card
-                    bio_keywords = [
-                        "biometric",
-                        "turnstile",
-                        "access control",
-                        "reader",
-                        "device",
-                        "door",
-                        "terminal",
-                        "gate",
-                    ]
-                    for kw in bio_keywords:
-                        if re.search(rf"\b{kw}\b", card_text, re.IGNORECASE):
-                            info["has_biometric"] = True
-                            info["biometric_details"] = f"Detected '{kw}' on attendance dashboard"
-                            break
-                    break
-        except Exception as e:
-            logger.debug(f"Error checking dashboard attendance card for swipes: {e}")
-
-        # 2. Check Swipes modal or Attendance Page to get detailed swipe door/device sources
+        modal_opened = False
         try:
             view_swipes_selectors = [
-                "a:has-text('View Swipes')",
                 "button:has-text('View Swipes')",
+                "a:has-text('View Swipes')",
                 "button:has-text('Swipes')",
                 "a:has-text('Swipes')",
                 ".view-swipes",
                 "[data-automation-id='view-swipes']",
             ]
-            modal_opened = False
             for sel in view_swipes_selectors:
                 loc = page.locator(sel).first
-                if loc.is_visible(timeout=1000):
+                if loc.is_visible(timeout=1500):
                     loc.click()
                     time.sleep(1.5)
                     modal_opened = True
                     break
 
-            if not modal_opened and not info["has_biometric"]:
+            if modal_opened:
                 try:
-                    page.goto(f"{self.base_url}/v3/portal/ess/attendance", wait_until="networkidle")
-                    time.sleep(2)
+                    page.locator("attendance-swipes-modal, .modal, gt-modal").first.wait_for(timeout=3000)
                 except Exception:
                     pass
 
-            swipe_row_selectors = [
-                ".modal tr",
-                "gt-modal tr",
-                ".swipe-table tr",
-                ".swipes-list li",
-                "table tr",
-                ".swipe-row",
-            ]
-            for row_sel in swipe_row_selectors:
-                rows = page.locator(row_sel).all()
-                for r in rows:
-                    try:
-                        text = r.inner_text().strip()
-                        if not text or "Door" in text or "Swipe Time" in text:
-                            continue  # header row
+                row_selectors = [
+                    "attendance-swipes-modal tbody tr",
+                    ".modal tbody tr",
+                    "gt-modal tbody tr",
+                    ".modal tr",
+                    ".swipe-table tr",
+                ]
+                for r_sel in row_selectors:
+                    rows = page.locator(r_sel).all()
+                    if rows:
+                        for r in rows:
+                            try:
+                                tds = [td.inner_text().strip() for td in r.locator("td").all()]
+                                if len(tds) >= 2:
+                                    t_str = tds[0]
+                                    d_str = tds[1].upper()
+                                    door_str = tds[2] if len(tds) >= 3 else "-"
+                                else:
+                                    text = r.inner_text().strip()
+                                    if not text or "Swipe Time" in text or "In/Out" in text:
+                                        continue
+                                    m_time = re.search(r"\b(\d{1,2}:\d{2}(?::\d{2})?)\b", text)
+                                    m_dir = re.search(r"\b(IN|OUT)\b", text, re.IGNORECASE)
+                                    if not m_time or not m_dir:
+                                        continue
+                                    t_str = m_time.group(1)
+                                    d_str = m_dir.group(1).upper()
+                                    door_str = "-"
 
-                        if re.search(r"\d{1,2}:\d{2}", text):
-                            info["has_swipes"] = True
-                            info["swipes"].append(text)
+                                if re.search(r"\d{1,2}:\d{2}", t_str) and d_str in ("IN", "OUT"):
+                                    info["has_swipes"] = True
+                                    info["raw_swipes"].append({
+                                        "time": t_str,
+                                        "direction": d_str,
+                                        "door": door_str,
+                                    })
+                                    info["swipes"].append(f"{t_str} {d_str} ({door_str})")
 
-                            text_lower = text.lower()
-                            is_physical_device = any(
-                                kw in text_lower
-                                for kw in [
-                                    "bio",
-                                    "device",
-                                    "turnstile",
-                                    "reader",
-                                    "gate",
-                                    "door",
-                                    "terminal",
-                                    "machine",
-                                    "access",
-                                    "essl",
-                                    "zkteco",
-                                    "matrix",
-                                ]
-                            )
-                            is_pure_web = "web" in text_lower or "portal" in text_lower
+                                    # True physical biometric check (ignores web/remote/empty door)
+                                    door_lower = door_str.lower().strip()
+                                    if door_lower not in ["-", "web", "mobile", "ess", "wfh", "portal", "remote"]:
+                                        bio_terms = [
+                                            "bio", "turnstile", "reader", "gate", "door", "terminal",
+                                            "machine", "access", "essl", "zkteco", "matrix", "floor"
+                                        ]
+                                        if any(kw in door_lower for kw in bio_terms):
+                                            info["has_biometric"] = True
+                                            info["biometric_details"] = f"{door_str} ({t_str} {d_str})"
+                            except Exception:
+                                continue
+                        if info["raw_swipes"]:
+                            break
 
-                            if is_physical_device or (
-                                not is_pure_web and any(term in text_lower for term in ["in", "out"])
-                            ):
-                                info["has_biometric"] = True
-                                first_line = text.split("\n")[0] if "\n" in text else text[:60]
-                                info["biometric_details"] = f"{first_line.strip()}"
-                                break
-                    except Exception:
-                        continue
-                if info["has_biometric"]:
-                    break
-
-            if modal_opened:
+                # Close the modal cleanly
                 close_btn = page.locator(
-                    ".modal button.close, .modal button:has-text('Close'), gt-modal button.close, [aria-label='Close']"
+                    "attendance-swipes-modal button.close, .modal button.close, gt-modal button.close, [aria-label='Close'], button.close"
                 ).first
                 if close_btn.is_visible(timeout=1000):
                     close_btn.click()
                     time.sleep(0.5)
 
-            if "/v3/portal/ess/home" not in page.url:
-                page.goto(f"{self.base_url}/v3/portal/ess/home", wait_until="networkidle")
-                time.sleep(1)
+            # Fallback: If modal wasn't opened or yielded no swipes, check Attendance Info page
+            if not info["raw_swipes"]:
+                try:
+                    page.goto(f"{self.base_url}/v3/portal/ess/attendance/attendance-info", wait_until="networkidle")
+                    time.sleep(2)
+                    page_text = page.locator("body").inner_text()
+                    m_total = re.search(r"Swipes\s*\(Total:\s*(\d{1,2}):(\d{2})\s*hrs\)", page_text)
+                    if m_total:
+                        hrs = int(m_total.group(1))
+                        mins = int(m_total.group(2))
+                        info["has_swipes"] = True
+                        info["worked_seconds"] = float(hrs * 3600 + mins * 60)
+                except Exception:
+                    pass
+                finally:
+                    if "/v3/portal/ess/home" not in page.url:
+                        page.goto(f"{self.base_url}/v3/portal/ess/home", wait_until="networkidle")
+                        time.sleep(1)
 
         except Exception as e:
             logger.debug(f"Error checking detailed swipe list: {e}")
+
+        # Compute worked duration from raw swipes
+        if info["raw_swipes"]:
+            worked_sec, first_in, last_out = calculate_worked_seconds_from_swipes(
+                info["raw_swipes"],
+                is_currently_signed_in=is_signed_in,
+            )
+            info["worked_seconds"] = worked_sec
+            info["first_in"] = first_in
+            info["last_out"] = last_out
 
         return info
 
@@ -593,16 +564,25 @@ class GreyTHRAutomation:
                 elements = self._find_swipe_elements(page)
 
                 is_off, off_reason = self.check_holiday_or_leave(page)
-                swipe_info = self.get_today_swipe_info(page)
 
-                is_signed_in = bool(elements["sign_out_btn"]) or bool(
-                    swipe_info["first_in"] and not swipe_info["last_out"]
-                )
-                worked_sec = calculate_worked_seconds(
-                    swipe_info["first_in"],
-                    swipe_info["last_out"],
-                    is_signed_in,
-                )
+                is_signed_in = bool(elements["sign_out_btn"])
+                swipe_info = self.get_today_swipe_info(page, is_signed_in=is_signed_in)
+
+                if not elements["sign_out_btn"] and not elements["sign_in_btn"] and swipe_info["raw_swipes"]:
+                    sorted_sw = sorted(
+                        swipe_info["raw_swipes"],
+                        key=lambda s: parse_time_on_today(s["time"]) or datetime.min
+                    )
+                    is_signed_in = (sorted_sw[-1]["direction"] == "IN")
+                    worked_sec, first_in, last_out = calculate_worked_seconds_from_swipes(
+                        swipe_info["raw_swipes"],
+                        is_currently_signed_in=is_signed_in,
+                    )
+                    swipe_info["worked_seconds"] = worked_sec
+                    swipe_info["first_in"] = first_in
+                    swipe_info["last_out"] = last_out
+
+                worked_sec = swipe_info.get("worked_seconds", 0.0)
                 target_min_hours = config.get_min_work_hours()
                 min_sec = target_min_hours * 3600
                 worked_str = format_hours_minutes(worked_sec)
@@ -618,8 +598,8 @@ class GreyTHRAutomation:
 
                 status = {
                     "is_signed_in": is_signed_in,
-                    "can_sign_in": bool(elements["sign_in_btn"]),
-                    "can_sign_out": bool(elements["sign_out_btn"]),
+                    "can_sign_in": bool(elements["sign_in_btn"]) or not is_signed_in,
+                    "can_sign_out": bool(elements["sign_out_btn"]) or is_signed_in,
                     "is_off": is_off,
                     "off_reason": off_reason or "Normal Working Day",
                     "has_biometric": swipe_info["has_biometric"],
@@ -641,7 +621,7 @@ class GreyTHRAutomation:
                         f"Current Status: SIGNED IN (First In: {status['first_in']} | Worked: {worked_str} | {deficit_str})"
                     )
                 elif status["can_sign_in"]:
-                    logger.info(f"Current Status: SIGNED OUT (Worked: {worked_str} | {deficit_str})")
+                    logger.info(f"Current Status: SIGNED OUT (First In: {status['first_in']} | Last Out: {status['last_out']} | Worked: {worked_str} | {deficit_str})")
                 else:
                     logger.warning("Could not definitively determine swipe status from buttons.")
 
@@ -912,10 +892,22 @@ class GreyTHRAutomation:
                         return True
 
                 elements = self._find_swipe_elements(page)
-                swipe_info = self.get_today_swipe_info(page)
-                is_signed_in = bool(elements["sign_out_btn"]) or bool(
-                    swipe_info["first_in"] and not swipe_info["last_out"]
-                )
+                is_signed_in = bool(elements["sign_out_btn"])
+                swipe_info = self.get_today_swipe_info(page, is_signed_in=is_signed_in)
+
+                if not elements["sign_out_btn"] and not elements["sign_in_btn"] and swipe_info["raw_swipes"]:
+                    sorted_sw = sorted(
+                        swipe_info["raw_swipes"],
+                        key=lambda s: parse_time_on_today(s["time"]) or datetime.min
+                    )
+                    is_signed_in = (sorted_sw[-1]["direction"] == "IN")
+                    worked_sec, first_in, last_out = calculate_worked_seconds_from_swipes(
+                        swipe_info["raw_swipes"],
+                        is_currently_signed_in=is_signed_in,
+                    )
+                    swipe_info["worked_seconds"] = worked_sec
+                    swipe_info["first_in"] = first_in
+                    swipe_info["last_out"] = last_out
 
                 # 3. SWIPE IN LOGIC
                 if action == "in":
@@ -926,15 +918,8 @@ class GreyTHRAutomation:
                         page.screenshot(path=str(config.LAST_SCREENSHOT))
                         return True
 
-                    if swipe_info["first_in"] and not force:
-                        msg = f"Already swiped in today at {swipe_info['first_in']}. Attendance is already recorded."
-                        logger.warning(msg)
-                        notify_office_skipped("in", msg)
-                        page.screenshot(path=str(config.LAST_SCREENSHOT))
-                        return True
-
-                    if elements["sign_out_btn"] and not elements["sign_in_btn"] and not force:
-                        msg = "Already signed in! (Sign Out button is currently active). Pass --force to override."
+                    if is_signed_in and not force:
+                        msg = f"Already signed in! (First In was {swipe_info['first_in'] or 'earlier today'}). Pass --force to override."
                         logger.warning(msg)
                         notify_info("Sign In Skipped", msg)
                         page.screenshot(path=str(config.LAST_SCREENSHOT))
@@ -948,11 +933,7 @@ class GreyTHRAutomation:
 
                 # 4. SWIPE OUT LOGIC (WITH 8-HOUR RULE & AUTO-COMPENSATION)
                 else:  # action == "out"
-                    worked_sec = calculate_worked_seconds(
-                        swipe_info["first_in"],
-                        swipe_info["last_out"],
-                        is_signed_in,
-                    )
+                    worked_sec = swipe_info.get("worked_seconds", 0.0)
                     worked_str = format_hours_minutes(worked_sec)
 
                     # Scenario A: User meets minimum 8 hours, OR force / no_wait is set
