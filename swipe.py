@@ -69,6 +69,11 @@ def main():
         action="store_true",
         help="Run browser visibly in a window (disables headless mode)",
     )
+    parser.add_argument(
+        "--notify",
+        action="store_true",
+        help="Send attendance status email notification to Updates tab",
+    )
 
     args = parser.parse_args()
 
@@ -107,6 +112,10 @@ def main():
             print(f"Holiday/Leave:    {'YES 🏖️ (' + res['off_reason'] + ')' if res.get('is_off') else 'Normal Working Day 💼'}")
             print(f"Details:          {res['details']}")
             print(f"Screenshot:       {res['screenshot']}\n")
+
+            if args.notify:
+                from notifier import notify_status
+                notify_status(res)
 
         elif args.action == "login":
             logger.info("Testing login credentials and caching session...")

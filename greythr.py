@@ -696,15 +696,22 @@ class GreyTHRAutomation:
 
         # 1. Handle location dropdown
         try:
-            # Check if target location is already visible in dropdown
             already_selected = False
-            current_selected_locator = page.locator(f"text={target_location}").first
-            if current_selected_locator.is_visible(timeout=500):
-                already_selected = True
-                logger.info(f"Location is already set to '{target_location}'.")
+            # Check if dropdown text already matches target_location
+            dd_btn = page.locator("button.dropdown-button, .dropdown-margin button, button:has(.selected-item-text)").first
+            if dd_btn.is_visible(timeout=1000):
+                txt = dd_btn.inner_text().strip()
+                if target_location.lower() in txt.lower():
+                    already_selected = True
+                    logger.info(f"Location is already selected as '{txt}'.")
 
             if not already_selected:
                 dropdown_triggers = [
+                    "button.dropdown-button",
+                    ".dropdown-margin button",
+                    "button:has(.selected-item-text)",
+                    ".dropdown-button",
+                    "div.dropdown-margin",
                     "ng-select",
                     "gt-select",
                     ".ng-select-container",
@@ -732,15 +739,17 @@ class GreyTHRAutomation:
 
                 if opened:
                     option_selectors = [
-                        f"div[role='option']:has-text('{target_location}')",
-                        f".ng-option:has-text('{target_location}')",
+                        f".dropdown-menu li:has-text('{target_location}')",
+                        f".dropdown-menu span:has-text('{target_location}')",
                         f"li:has-text('{target_location}')",
                         f".dropdown-item:has-text('{target_location}')",
-                        f"span:has-text('{target_location}')",
+                        f"div[role='option']:has-text('{target_location}')",
+                        f".ng-option:has-text('{target_location}')",
+                        f"text='{target_location}'",
                     ]
                     for opt_sel in option_selectors:
-                        opt_loc = page.locator(opt_sel).first
-                        if opt_loc.is_visible(timeout=1000):
+                        opt_loc = page.locator(opt_sel).last
+                        if opt_loc.is_visible(timeout=1500):
                             opt_loc.click()
                             time.sleep(0.5)
                             logger.info(f"Selected location option: '{target_location}'.")
@@ -759,7 +768,7 @@ class GreyTHRAutomation:
                 logger.debug(f"Note during remarks filling: {e}")
 
         # 3. Click Submit button in the modal
-        time.sleep(0.5)
+        time.sleep(0.8)
         modal_submit_selectors = [
             f".modal button:has-text('{action_name}')",
             f"gt-modal button:has-text('{action_name}')",
@@ -767,21 +776,27 @@ class GreyTHRAutomation:
             f"button.btn-primary:has-text('{action_name}')",
             f"button:has-text('{action_name}')",
             "button.btn-primary",
+            "button[name='primary']",
         ]
         clicked = False
         for btn_sel in modal_submit_selectors:
             locs = page.locator(btn_sel).all()
             for loc in reversed(locs):  # Modal button is typically the last in the DOM
                 if loc.is_visible(timeout=500):
+                    try:
+                        if loc.is_disabled():
+                            time.sleep(1)
+                    except Exception:
+                        pass
                     logger.info(f"Clicking modal '{action_name}' button ({btn_sel})...")
-                    loc.click()
+                    loc.click(timeout=8000)
                     clicked = True
                     break
             if clicked:
                 break
 
         time.sleep(2)
-        return True
+        return clicked
 
     def _perform_swipe_click(self, page: Page, action: str) -> bool:
         """Find the target swipe button, click it, confirm modal if any, and wait for result."""
@@ -927,7 +942,23 @@ class GreyTHRAutomation:
 
                     self._perform_swipe_click(page, "in")
                     context.storage_state(path=str(config.SESSION_FILE))
-                    notify_success("in", "Sign In executed successfully")
+                    time.sleep(1)
+                    updated_swipe_info = self.get_today_swipe_info(page, is_signed_in=True)
+                    worked_sec = updated_swipe_info.get("worked_seconds", 0.0)
+                    first_in = updated_swipe_info.get("first_in") or datetime.now().strftime("%I:%M %p")
+                    last_out = updated_swipe_info.get("last_out") or "--"
+                    deficit_sec = max(0.0, target_sec - worked_sec)
+                    rem_str = f"Needs {format_hours_minutes(deficit_sec)} more" if deficit_sec > 0 else "Completed (>= 8.0h)"
+                    status_dict = {
+                        "status": "SIGNED IN ✅",
+                        "first_in": first_in,
+                        "last_out": last_out,
+                        "hours_worked": format_hours_minutes(worked_sec),
+                        "remaining": rem_str,
+                        "location": config.get_work_location(),
+                        "calendar": off_reason or "Normal Working Day 💼",
+                    }
+                    notify_success("in", "Sign In executed successfully", status=status_dict)
                     logger.info("--- Sign In Completed Successfully ---")
                     return True
 
@@ -948,9 +979,19 @@ class GreyTHRAutomation:
                         if is_signed_in or elements["sign_out_btn"]:
                             self._perform_swipe_click(page, "out")
                             context.storage_state(path=str(config.SESSION_FILE))
+                            status_dict = {
+                                "status": "SIGNED OUT 🏁",
+                                "first_in": swipe_info.get("first_in") or "--",
+                                "last_out": datetime.now().strftime("%I:%M %p"),
+                                "hours_worked": worked_str,
+                                "remaining": "Completed (>= 8.0h)" if worked_sec >= target_sec else f"Short by {format_hours_minutes(target_sec - worked_sec)}",
+                                "location": config.get_work_location(),
+                                "calendar": off_reason or "Normal Working Day 💼",
+                            }
                             notify_success(
                                 "out",
                                 f"Sign Out executed successfully ({worked_str} total worked)",
+                                status=status_dict,
                             )
                             logger.info(f"--- Sign Out Completed ({worked_str}) ---")
                             return True
@@ -982,9 +1023,19 @@ class GreyTHRAutomation:
                         self._perform_swipe_click(page, "out")
                         context.storage_state(path=str(config.SESSION_FILE))
                         final_worked_str = format_hours_minutes(worked_sec + total_wait_sec)
+                        status_dict = {
+                            "status": "SIGNED OUT 🏁",
+                            "first_in": swipe_info.get("first_in") or "--",
+                            "last_out": datetime.now().strftime("%I:%M %p"),
+                            "hours_worked": final_worked_str,
+                            "remaining": "Completed (>= 8.0h)",
+                            "location": config.get_work_location(),
+                            "calendar": off_reason or "Normal Working Day 💼",
+                        }
                         notify_success(
                             "out",
                             f"8-Hour requirement fulfilled ({final_worked_str} total). Signed Out successfully ✅",
+                            status=status_dict,
                         )
                         logger.info(f"--- Sign Out Completed ({final_worked_str}) ---")
                         return True
@@ -1014,9 +1065,19 @@ class GreyTHRAutomation:
                             self._perform_swipe_click(page, "out")
                             context.storage_state(path=str(config.SESSION_FILE))
                             final_worked_str = format_hours_minutes(worked_sec + total_wait_sec)
+                            status_dict = {
+                                "status": "SIGNED OUT 🏁",
+                                "first_in": swipe_info.get("first_in") or "--",
+                                "last_out": datetime.now().strftime("%I:%M %p"),
+                                "hours_worked": final_worked_str,
+                                "remaining": "Completed (>= 8.0h)",
+                                "location": config.get_work_location(),
+                                "calendar": off_reason or "Normal Working Day 💼",
+                            }
                             notify_success(
                                 "out",
                                 f"8-Hour requirement fulfilled via compensation ({final_worked_str} total). Signed Out ✅",
+                                status=status_dict,
                             )
                             logger.info(f"--- Sign Out Completed via Compensation ({final_worked_str}) ---")
                             return True
