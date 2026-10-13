@@ -9,6 +9,7 @@ from datetime import datetime
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formatdate, make_msgid
 import config
 
 # Configure logging
@@ -91,16 +92,20 @@ def send_email_notification(
     def _do_send():
         try:
             msg = MIMEMultipart()
-            msg["From"] = f"greytHR Bot <{sender}>"
+            msg["Date"] = formatdate(localtime=True)
+            msg["Message-ID"] = make_msgid(domain="gmail.com")
+            msg["From"] = f"greytHR Attendance <{sender}>"
             msg["To"] = recipient
+            msg["Reply-To"] = sender
 
             clean_subj = subject.replace("greytHR ", "").replace("greytHR: ", "").strip()
 
-            # Mark all notifications as High Priority / Important so mobile devices trigger notifications
-            msg["Importance"] = "high"
-            msg["X-Priority"] = "1"
+            # High Priority / Important headers (RFC 2076 & RFC 4021)
+            msg["Importance"] = "High"
+            msg["X-Priority"] = "1 (Highest)"
             msg["Priority"] = "urgent"
             msg["X-MSMail-Priority"] = "High"
+            msg["X-Message-Flag"] = "Important Alert"
 
             if is_failure:
                 # Urgent failure alert
@@ -124,8 +129,8 @@ def send_email_notification(
                     f"greytHR Automated Attendance (macOS)"
                 )
             else:
-                # Routine attendance update
-                msg["Subject"] = f"[greytHR Update] {clean_subj}"
+                # Routine attendance update -> Lands in Primary tab
+                msg["Subject"] = f"greytHR: {clean_subj}"
 
                 body = (
                     f"{message}\n\n"
@@ -148,7 +153,7 @@ def send_email_notification(
                 server.send_message(msg)
 
             dest_label = "ALERT" if is_failure else "Update"
-            logger.info(f"📧 Email notification sent to {recipient} [{dest_label} - High Priority/Important]!")
+            logger.info(f"📧 Email notification sent to {recipient} [{dest_label} - Primary / High Priority]!")
         except Exception as e:
             logger.warning(f"Failed to send Gmail alert: {e}")
 
@@ -346,10 +351,10 @@ if __name__ == "__main__":
                 blocking=True,
             )
         else:
-            print(f"📧 Sending test ROUTINE UPDATE ([greytHR Update]) to {recipient}...")
+            print(f"📧 Sending test ROUTINE UPDATE (Primary tab) to {recipient}...")
             send_email_notification(
                 "Swipe Test Successful ✅",
-                "👋 This is a routine swipe update. Tagged with automated headers for your Updates tab.",
+                "👋 This is a routine swipe update sent to your Primary tab with High Priority headers so your mobile phone notifies you.",
                 image_path=config.LAST_SCREENSHOT if config.LAST_SCREENSHOT.exists() else None,
                 is_failure=False,
                 blocking=True,
