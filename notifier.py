@@ -95,12 +95,16 @@ def send_email_notification(
             msg["To"] = recipient
 
             clean_subj = subject.replace("greytHR ", "").replace("greytHR: ", "").strip()
+
+            # Mark all notifications as High Priority / Important so mobile devices trigger notifications
+            msg["Importance"] = "high"
+            msg["X-Priority"] = "1"
+            msg["Priority"] = "urgent"
+            msg["X-MSMail-Priority"] = "High"
+
             if is_failure:
-                # Urgent failure alert -> Lands in Primary tab
+                # Urgent failure alert
                 msg["Subject"] = f"[greytHR ALERT] {clean_subj}"
-                msg["X-Priority"] = "1"
-                msg["Priority"] = "urgent"
-                msg["Importance"] = "high"
 
                 log_content = ""
                 if "Diagnostic Logs" not in message:
@@ -120,11 +124,8 @@ def send_email_notification(
                     f"greytHR Automated Attendance (macOS)"
                 )
             else:
-                # Routine attendance update -> Lands in Updates tab
+                # Routine attendance update
                 msg["Subject"] = f"[greytHR Update] {clean_subj}"
-                msg["Auto-Submitted"] = "auto-generated"
-                msg["Precedence"] = "bulk"
-                msg["X-Auto-Response-Suppress"] = "All"
 
                 body = (
                     f"{message}\n\n"
@@ -146,8 +147,8 @@ def send_email_notification(
                 server.login(sender, app_pwd)
                 server.send_message(msg)
 
-            dest_tab = "Primary (Critical Alert)" if is_failure else "Updates"
-            logger.info(f"📧 Email notification sent to {recipient} [{dest_tab}]!")
+            dest_label = "ALERT" if is_failure else "Update"
+            logger.info(f"📧 Email notification sent to {recipient} [{dest_label} - High Priority/Important]!")
         except Exception as e:
             logger.warning(f"Failed to send Gmail alert: {e}")
 
