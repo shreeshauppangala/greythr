@@ -53,23 +53,10 @@ def get_random_delay_max() -> int:
         return 5
 
 
-def should_notify() -> bool:
-    val = os.getenv("NOTIFY_MACOS", "true").strip().lower()
-    return val in ("true", "1", "yes")
-
-
-
-
-
 def get_shift_timings() -> tuple[str, str]:
     in_time = os.getenv("SWIPE_IN_TIME", "09:30").strip()
     out_time = os.getenv("SWIPE_OUT_TIME", "18:30").strip()
     return in_time, out_time
-
-
-def should_check_holidays_and_leaves() -> bool:
-    val = os.getenv("CHECK_HOLIDAYS_AND_LEAVES", "true").strip().lower()
-    return val in ("true", "1", "yes")
 
 
 def get_custom_holidays_str() -> str:

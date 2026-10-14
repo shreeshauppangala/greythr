@@ -377,8 +377,6 @@ def send_mobile_alert(
 
 def send_macos_notification(title: str, message: str, subtitle: str = ""):
     """Send native macOS desktop notification using osascript."""
-    if not config.should_notify():
-        return
 
     if platform.system() != "Darwin":
         return

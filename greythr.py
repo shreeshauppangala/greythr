@@ -293,9 +293,6 @@ class GreyTHRAutomation:
             if h == today:
                 return True, f"Today is a declared holiday in configuration ({today.strftime('%d %b %Y')})"
 
-        if not config.should_check_holidays_and_leaves():
-            return False, None
-
         logger.info("Checking greytHR portal for leaves and company holidays...")
 
         # 3. Check Dashboard Attendance widget text
@@ -898,13 +895,12 @@ class GreyTHRAutomation:
                 self._ensure_authenticated(page, context)
 
                 # 2. Portal Holiday & Leave verification
-                if not force and config.should_check_holidays_and_leaves():
-                    is_off, off_reason = self.check_holiday_or_leave(page)
-                    if is_off:
-                        logger.warning(f"Swipe {action.upper()} skipped: {off_reason}")
-                        page.screenshot(path=str(config.LAST_SCREENSHOT))
-                        notify_skipped(action, off_reason)
-                        return True
+                is_off, off_reason = self.check_holiday_or_leave(page)
+                if is_off and not force:
+                    logger.warning(f"Swipe {action.upper()} skipped: {off_reason}")
+                    page.screenshot(path=str(config.LAST_SCREENSHOT))
+                    notify_skipped(action, off_reason)
+                    return True
 
                 elements = self._find_swipe_elements(page)
                 is_signed_in = bool(elements["sign_out_btn"])

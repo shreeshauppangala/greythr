@@ -61,16 +61,17 @@ GREYTHR_HEADLESS=true
 # Random delay range in minutes (0 to disable)
 RANDOM_DELAY_MAX_MINUTES=5
 
-# Native macOS notifications
-NOTIFY_MACOS=true
-
 # Instant mobile push alerts (Gmail App Password)
-GMAIL_SENDER=your_email@gmail.com
+GMAIL_SENDER=sender_email@gmail.com
 GMAIL_APP_PASSWORD=abcd efgh ijkl mnop
+NOTIFICATION_EMAIL=your_mobile_alert_email@gmail.com
 
 # Shift timings (24-hour format HH:MM, Mon-Fri)
 SWIPE_IN_TIME=09:30
 SWIPE_OUT_TIME=18:30
+
+# Work location popup ("Work from Home", "Office", "Client Location", "On-Duty")
+WORK_LOCATION=Work from Home
 ```
 
 ---
