@@ -162,17 +162,21 @@ The LaunchAgents are automatically wrapped with macOS `/usr/bin/caffeinate -dims
 
 ## 📁 Project Structure
 
-```ini
-├── .env.example       # Template environment configuration
-├── .gitignore          # Ignores credentials, session, and logs
-├── config.py           # Configuration loader & validator
-├── calendar_check.py   # Calendar, date parser & hours calculator
-├── notifier.py         # macOS AppleScript notifications & logger
-├── greythr.py          # Playwright browser automation core
-├── swipe.py            # CLI entry point (in, out, status, login)
-├── schedule.py         # macOS LaunchAgent manager
-├── run.sh              # Quick wrapper script
-└── logs/               # Log output & last_swipe.png screenshots
+```sh
+greythr/
+├── .env.example          # Environment variables template
+├── .gitignore            # Git ignore rules (credentials, session, logs)
+├── requirements.txt      # Python dependencies (Playwright, python-dotenv)
+├── run.sh                # Main executable CLI wrapper script
+├── swipe.py              # CLI entry point (in, out, status, login)
+├── schedule.py           # macOS LaunchAgent & RTC wake scheduler
+├── greythr.py            # Playwright automation core & modal handling
+├── calendar_check.py     # Holiday/leave validation & worked hours math
+├── config.py             # Environment configuration & credential loader
+├── notifier.py           # Rich HTML email & macOS desktop alerts
+└── logs/                 # Execution logs & verification screenshots
+    ├── last_swipe.png    # Live screenshot of last browser action
+    └── swipe.log         # Detailed automation execution log
 ```
 
 ---
