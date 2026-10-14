@@ -25,7 +25,19 @@ An automated tool to manage greytHR **Sign In** and **Sign Out** (Web Swipes) on
 
 ## 🚀 Quickstart
 
-### 1. Configure Credentials
+### 1. Setup Environment & Dependencies
+
+```bash
+# Create and activate virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Install dependencies and Playwright browser
+pip install -r requirements.txt
+playwright install chromium
+```
+
+### 2. Configure Credentials
 
 Copy `.env.example` to `.env`:
 
