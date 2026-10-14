@@ -162,7 +162,7 @@ The LaunchAgents are automatically wrapped with macOS `/usr/bin/caffeinate -dims
 
 ## 📁 Project Structure
 
-```bash
+```ini
 ├── .env.example       # Template environment configuration
 ├── .gitignore          # Ignores credentials, session, and logs
 ├── config.py           # Configuration loader & validator
