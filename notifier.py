@@ -18,9 +18,10 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
-        logging.FileHandler(config.LOG_FILE, encoding="utf-8"),
+        logging.FileHandler(config.LOG_FILE, mode="w", encoding="utf-8"),
         logging.StreamHandler(sys.stdout),
     ],
+    force=True,
 )
 logger = logging.getLogger("greythr")
 

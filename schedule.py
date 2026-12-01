@@ -1,11 +1,12 @@
 import argparse
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 import config
-from notifier import logger
 
 LAUNCH_AGENTS_DIR = Path.home() / "Library" / "LaunchAgents"
 SWIPE_IN_LABEL = "com.greythr.swipein"
@@ -50,6 +51,14 @@ def build_plist_content(label: str, action: str, hour: int, minute: int) -> str:
 
     # Note: Wrapped with /usr/bin/caffeinate -dimsu so macOS stays awake with lid closed
     # until swipe execution and modal handling finish completely.
+    # Redirect via /bin/sh with '>' and '2>' so each scheduled run overwrites log files
+    # instead of launchd's default append behavior.
+    shell_cmd = (
+        f"exec /usr/bin/caffeinate -dimsu "
+        f"{shlex.quote(str(python_bin))} {shlex.quote(str(script_path))} {shlex.quote(action)} "
+        f"> {shlex.quote(str(log_out))} 2> {shlex.quote(str(log_err))}"
+    )
+
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -58,11 +67,9 @@ def build_plist_content(label: str, action: str, hour: int, minute: int) -> str:
     <string>{label}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/caffeinate</string>
-        <string>-dimsu</string>
-        <string>{python_bin}</string>
-        <string>{script_path}</string>
-        <string>{action}</string>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>{xml_escape(shell_cmd)}</string>
     </array>
     <key>WorkingDirectory</key>
     <string>{config.BASE_DIR}</string>
@@ -149,14 +156,14 @@ def install_launchd(in_time_str: str, out_time_str: str):
     SWIPE_IN_PLIST.write_text(in_content, encoding="utf-8")
     SWIPE_OUT_PLIST.write_text(out_content, encoding="utf-8")
 
-    logger.info(f"Created LaunchAgent plist files at: {LAUNCH_AGENTS_DIR}")
+    print(f"Created LaunchAgent plist files at: {LAUNCH_AGENTS_DIR}")
 
     # 2. Unload existing if loaded, then load new
     for plist_path in (SWIPE_IN_PLIST, SWIPE_OUT_PLIST):
         subprocess.run(["launchctl", "unload", str(plist_path)], check=False, stderr=subprocess.DEVNULL)
         res = subprocess.run(["launchctl", "load", str(plist_path)], capture_output=True, text=True)
         if res.returncode != 0:
-            logger.warning(f"launchctl load returned {res.returncode}: {res.stderr.strip()}")
+            print(f"⚠️  launchctl load returned {res.returncode}: {res.stderr.strip()}")
 
     print("\n✅ Automated schedule successfully installed into macOS LaunchAgents!")
     print(f"📅 Schedule (Monday - Friday):")
@@ -173,7 +180,7 @@ def uninstall_launchd():
         if plist_path.exists():
             subprocess.run(["launchctl", "unload", str(plist_path)], check=False, stderr=subprocess.DEVNULL)
             plist_path.unlink(missing_ok=True)
-            logger.info(f"Unloaded and removed {plist_path.name}")
+            print(f"Unloaded and removed {plist_path.name}")
 
     print("\n🗑️  Automated schedule uninstalled from macOS LaunchAgents.\n")
 
