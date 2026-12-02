@@ -88,7 +88,7 @@ def build_plist_content(label: str, action: str, hour: int, minute: int) -> str:
 """
 
 
-def compute_wake_time(time_str: str, offset_mins: int = 5) -> str:
+def compute_wake_time(time_str: str, offset_mins: int = 0) -> str:
     """Subtract offset_mins from HH:MM string and return HH:MM:SS."""
     h, m = parse_time(time_str)
     total_mins = h * 60 + m - offset_mins
@@ -104,8 +104,11 @@ def setup_rtc_wake(in_time_str: str, out_time_str: str):
     Configure hardware Real-Time Clock (RTC) wake timers in macOS using pmset.
     Enables your Mac to wake up automatically from sleep even when the lid is closed.
     """
-    wake_in = compute_wake_time(in_time_str, offset_mins=5)
-    wake_out = compute_wake_time(out_time_str, offset_mins=5)
+    # Align hardware wake with the LaunchAgent minute (offset_mins=0); lid-closed
+    # DarkWakes last only ~5-10s before sleeping again, so waking minutes earlier
+    # lets macOS return to sleep before launchd's StartCalendarInterval fires.
+    wake_in = compute_wake_time(in_time_str, offset_mins=0)
+    wake_out = compute_wake_time(out_time_str, offset_mins=0)
 
     is_root = os.geteuid() == 0
 
@@ -139,8 +142,8 @@ def setup_rtc_wake(in_time_str: str, out_time_str: str):
         print(f"✅ Scheduled evening hardware wakes for next {scheduled_count} weekdays at {wake_out}.\n")
     else:
         print("\n🔒 Hardware power scheduling requires administrator (sudo) privileges.")
-        print("To activate automated RTC wakes so your Mac wakes while the lid is closed, run:")
-        print(f"\n   sudo pmset repeat wakeorpoweron MTWRF {wake_in}\n")
+        print("To activate automated morning & evening RTC wakes for closed-lid operation, run:")
+        print("\n   sudo ./run.sh schedule wake\n")
         print("💡 Note: For closed-lid operation, make sure your Mac is connected to its power adapter.")
 
 
