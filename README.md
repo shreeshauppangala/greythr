@@ -1,6 +1,6 @@
 # 🕒 greytHR Attendance Swipe Automation
 
-An automated tool to manage greytHR **Sign In** and **Sign Out** (Web Swipes) on macOS with human-like random jitter, session caching, native desktop notifications, and automatic weekday scheduling.
+An automated tool to manage greytHR **Sign In** and **Sign Out** (Web Swipes) on macOS with dynamic page-load waiting, human-like random jitter, diagnostic logging, notifications, and automatic weekday scheduling.
 
 ---
 
@@ -13,8 +13,9 @@ An automated tool to manage greytHR **Sign In** and **Sign Out** (Web Swipes) on
   - **Mac Sleep Prevention (`caffeinate`)**: Automatically keeps your Mac from sleeping during countdowns so the final sign-out triggers reliably on time.
 - **🏢 Automatic In-Office Biometric Detection**: If you visit the office and swipe at the physical biometric machine (turnstiles/access readers), greytHR immediately logs the punch. The automation automatically detects that you swiped at the office and skips both automated web swipe-in and web swipe-out. **Zero setup or input required.**
 - **🏖️ Automatic Holiday & Leave Detection**: Automatically checks your greytHR portal before swiping. If today is an approved/pending leave day, a company declared holiday, or a weekend, the swipe is automatically skipped with a desktop notification!
-- **🛡️ Intelligent Session Caching**: Saves authentication state to `session.json`, avoiding repetitive logins and keeping your account secure.
-- **⏳ Human-like Random Jitter**: Applies a configurable delay (e.g. 1–5 minutes) to scheduled swipes so you don't check in at the exact same second every day.
+- **⏳ Dynamic Page-Load Waiting**: Uses event-driven Playwright waits (network idle, spinner clearing, and target-element visibility up to generous timeout ceilings) so runs proceed as soon as the portal is ready and keep waiting when greytHR is slow.
+- **🩺 Diagnostic Failure Logging**: Captures step timings and logs a structured diagnostic snapshot on failures (sanitized URL, page title, `readyState`, visible spinners, page text snippet, HTTP 4xx/5xx or network failures, and console/JS errors) in `logs/swipe.log` and email alerts.
+- **⏱️ Human-like Random Jitter**: Applies a configurable delay (e.g. 1–5 minutes) to scheduled swipes so you don't check in at the exact same second every day.
 - **🔔 Native macOS Notifications**: Alerts you instantly on your screen when a swipe succeeds, fails, or is extended/compensated to complete 8 hours.
 - **📱 Instant Mobile Alerts (Gmail)**: Receive instant email notifications with swipe screenshots directly on your mobile phone whenever a swipe is executed, skipped, or extended while away from your Mac.
 - **📸 Visual Screenshot Verification**: Automatically captures and overwrites `logs/last_swipe.png` after every run for instant visual confirmation.
@@ -80,7 +81,7 @@ WORK_LOCATION=Work from Home
 
 Use the `./run.sh` script (or run via `.venv/bin/python3 swipe.py`):
 
-### 1. Test Login & Save Session
+### 1. Test Login
 
 ```bash
 ./run.sh login
@@ -165,7 +166,7 @@ The LaunchAgents are automatically wrapped with macOS `/usr/bin/caffeinate -dims
 ```sh
 greythr/
 ├── .env.example          # Environment variables template
-├── .gitignore            # Git ignore rules (credentials, session, logs)
+├── .gitignore            # Git ignore rules (credentials, logs)
 ├── requirements.txt      # Python dependencies (Playwright, python-dotenv)
 ├── run.sh                # Main executable CLI wrapper script
 ├── swipe.py              # CLI entry point (in, out, status, login)
@@ -188,6 +189,8 @@ greythr/
   ```bash
   tail -f logs/swipe.log
   ```
+
+  On failures, `logs/swipe.log` (and failure email alerts) include a `--- Diagnostic Snapshot ---` section with the sanitized URL, page title, `readyState`, visible spinners, page text snippet, recent HTTP 4xx/5xx or network errors, and browser console/JS errors.
 
 - **View last page screenshot:**
   Open `logs/last_swipe.png` in Finder or your editor to see what the portal looked like during the last execution.

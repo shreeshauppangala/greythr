@@ -345,7 +345,7 @@ class GreyTHRAutomation:
         logger.info(f"Loaded {self._sanitize_url(page.url)} in {time.monotonic() - t0:.1f}s")
 
     def _create_browser_context(self, p) -> Tuple[BrowserContext, Page]:
-        """Launch browser and initialize context with persisted session if available."""
+        """Launch browser and initialize browser context."""
         browser = p.chromium.launch(
             headless=self.headless,
             args=[
@@ -364,14 +364,6 @@ class GreyTHRAutomation:
                 "Chrome/124.0.0.0 Safari/537.36"
             ),
         }
-
-        # Restore session state if exists
-        if config.SESSION_FILE.exists():
-            try:
-                context_kwargs["storage_state"] = str(config.SESSION_FILE)
-                logger.info("Loaded existing session from session.json")
-            except Exception as e:
-                logger.warning(f"Could not load session.json: {e}")
 
         context = browser.new_context(**context_kwargs)
         page = context.new_page()
@@ -409,7 +401,6 @@ class GreyTHRAutomation:
         # Check if already logged in / redirected
         if self._is_logged_in(page):
             logger.info("Already authenticated!")
-            context.storage_state(path=str(config.SESSION_FILE))
             return True
 
         logger.info(f"Filling credentials for user '{self.user_id}'...")
@@ -500,35 +491,18 @@ class GreyTHRAutomation:
                 f"Failed to confirm login ({reason}). {diag}. Screenshot saved to {config.LAST_SCREENSHOT}"
             )
 
-        logger.info("Login successful! Saving session state...")
-        context.storage_state(path=str(config.SESSION_FILE))
+        logger.info("Login successful!")
         return True
 
     def _ensure_authenticated(self, page: Page, context: BrowserContext):
-        """Navigate to home and verify/perform login."""
+        """Navigate to login page and wait for the page to load."""
         home_url = f"{self.base_url}/v3/portal/ess/home"
-        logger.info(f"Opening dashboard: {home_url}")
-        try:
-            self._navigate(
-                page,
-                home_url,
-                ready_selectors=self.USERNAME_SELECTORS + self.AUTH_INDICATORS,
-            )
-        except Exception as e:
-            logger.warning(f"Initial dashboard load failed ({type(e).__name__}: {e}); checking login state...")
-
-        if not self._is_logged_in(page):
-            why = (
-                f"redirected to {self._sanitize_url(page.url)}"
-                if "login" in page.url.lower()
-                else f"no dashboard elements visible on {self._sanitize_url(page.url)}"
-            )
-            logger.info(f"Session not active or expired ({why}). Logging in...")
-            self.login(page, context)
-            if "/v3/portal/ess/home" not in page.url.lower():
-                self._navigate(page, home_url, ready_selectors=self.AUTH_INDICATORS)
-            else:
-                self._wait_for_page_load(page, ready_selectors=self.AUTH_INDICATORS)
+        logger.info("Starting authentication flow from login page...")
+        self.login(page, context)
+        if "/v3/portal/ess/home" not in page.url.lower():
+            self._navigate(page, home_url, ready_selectors=self.AUTH_INDICATORS)
+        else:
+            self._wait_for_page_load(page, ready_selectors=self.AUTH_INDICATORS)
 
     def _find_swipe_elements(self, page: Page, timeout: int = OPTIONAL_WAIT_MS) -> dict:
         """Scan page for swipe-related buttons and widgets, waiting dynamically if requested."""
@@ -1238,7 +1212,6 @@ class GreyTHRAutomation:
                         return True
 
                     self._perform_swipe_click(page, "in")
-                    context.storage_state(path=str(config.SESSION_FILE))
                     updated_swipe_info = self.get_today_swipe_info(page, is_signed_in=True)
                     worked_sec = updated_swipe_info.get("worked_seconds", 0.0)
                     first_in = updated_swipe_info.get("first_in") or datetime.now().strftime("%I:%M %p")
@@ -1274,7 +1247,6 @@ class GreyTHRAutomation:
 
                         if is_signed_in or elements["sign_out_btn"]:
                             self._perform_swipe_click(page, "out")
-                            context.storage_state(path=str(config.SESSION_FILE))
                             status_dict = {
                                 "status": "SIGNED OUT 🏁",
                                 "first_in": swipe_info.get("first_in") or "--",
@@ -1317,7 +1289,6 @@ class GreyTHRAutomation:
 
                         # Click Sign Out once 8 hours are completed
                         self._perform_swipe_click(page, "out")
-                        context.storage_state(path=str(config.SESSION_FILE))
                         final_worked_str = format_hours_minutes(worked_sec + total_wait_sec)
                         status_dict = {
                             "status": "SIGNED OUT 🏁",
@@ -1348,7 +1319,6 @@ class GreyTHRAutomation:
 
                             # 1. Sign In now
                             self._perform_swipe_click(page, "in")
-                            context.storage_state(path=str(config.SESSION_FILE))
                             logger.info(f"Signed in via Web. Session will stay active for {needed_str}...")
 
                             # 2. Wait for deficit duration
@@ -1359,7 +1329,6 @@ class GreyTHRAutomation:
 
                             # 3. Sign Out at target time
                             self._perform_swipe_click(page, "out")
-                            context.storage_state(path=str(config.SESSION_FILE))
                             final_worked_str = format_hours_minutes(worked_sec + total_wait_sec)
                             status_dict = {
                                 "status": "SIGNED OUT 🏁",

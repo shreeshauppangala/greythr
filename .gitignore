@@ -1,7 +1,5 @@
 # Environment & Credentials
 .env
-session.json
-*.session.json
 
 # Virtual Environment
 .venv/

@@ -28,7 +28,7 @@ case "$1" in
         echo "  ./run.sh in             Record Sign In (Swipe In)"
         echo "  ./run.sh out            Record Sign Out (Swipe Out)"
         echo "  ./run.sh status         Check current attendance status"
-        echo "  ./run.sh login          Test credentials & cache session"
+        echo "  ./run.sh login          Test login credentials"
         echo "  ./run.sh schedule [cmd] Manage macOS automatic scheduler"
         echo ""
         echo "Options:"

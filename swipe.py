@@ -34,7 +34,7 @@ def main():
         "  in     : Record Sign In (Swipe In)\n"
         "  out    : Record Sign Out (Swipe Out)\n"
         "  status : Check current attendance/swipe status\n"
-        "  login  : Test credentials and save browser session",
+        "  login  : Test login credentials",
     )
     parser.add_argument(
         "--force",
@@ -118,7 +118,7 @@ def main():
                 notify_status(res)
 
         elif args.action == "login":
-            logger.info("Testing login credentials and caching session...")
+            logger.info("Testing login credentials...")
             app = GreyTHRAutomation(headless=headless)
             from playwright.sync_api import sync_playwright
 
@@ -127,7 +127,7 @@ def main():
                 try:
                     success = app.login(page, context)
                     if success:
-                        print("\n✅ Login test successful! Session saved to session.json.\n")
+                        print("\n✅ Login test successful!\n")
                 finally:
                     context.close()
 

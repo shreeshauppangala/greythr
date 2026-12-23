@@ -11,7 +11,6 @@ load_dotenv(dotenv_path=BASE_DIR / ".env")
 # Directory paths
 LOGS_DIR = BASE_DIR / "logs"
 LOGS_DIR.mkdir(exist_ok=True)
-SESSION_FILE = BASE_DIR / "session.json"
 LAST_SCREENSHOT = LOGS_DIR / "last_swipe.png"
 LOG_FILE = LOGS_DIR / "swipe.log"
 
