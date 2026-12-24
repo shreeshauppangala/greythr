@@ -417,7 +417,8 @@ class GreyTHRAutomation:
         # Find password field
         password_el = self._find_first_visible(page, self.PASSWORD_SELECTORS, timeout=self.ELEMENT_TIMEOUT_MS)
         if not password_el:
-            diag = self._log_page_diagnostics(page, "Password input not found on login page", self.PASSWORD_SELECTORS)
+            # Omit self.PASSWORD_SELECTORS to avoid CodeQL py/clear-text-logging-sensitive-data false positive on the attribute name
+            diag = self._log_page_diagnostics(page, "Password input not found on login page")
             raise RuntimeError(f"Could not find password input on login page ({diag})")
 
         password_el.click()
